@@ -47,7 +47,7 @@ interface TimeTrackingState {
    * to a user who is not looking at the board, so it has to know a failure from a success.
    */
   addManual(input: NewManualTimeEntry): Promise<boolean>
-  updateEntry(entry: TimeEntry, update: TimeEntryUpdate): Promise<void>
+  updateEntry(entry: TimeEntry, update: Partial<TimeEntryUpdate>): Promise<void>
   removeEntry(entry: TimeEntry): Promise<void>
   selectEntry(entry: TimeEntry, dayEntries: TimeEntry[], shift: boolean): void
   groupSelected(day: string): Promise<void>

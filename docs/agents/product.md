@@ -41,7 +41,8 @@ system status.
 - The week is Monday to Friday, with no weekend columns.
 - Overlapping parallel sessions are not flattened into one timeline.
 - A duration is capped to the session's active, non-suspended time.
-- Description and duration are both editable inline.
+- Description and duration are both editable inline. Only an edited duration is fixed: after an edit
+  of the description or issue key alone, an auto card's time keeps following measured activity.
 - Auto cards are durable snapshots per session and day, in the IANA time zone saved by the first
   scan. Weekends are stored but not displayed. Transcript cleanup never removes snapshots or edits.
 - A daily card appears at exactly five minutes of measured activity, independently of its edited

@@ -878,6 +878,29 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX idx_meeting_proposal_day ON meeting_proposal(day, status, start_at);
       `)
     }
+  },
+  {
+    version: 36,
+    up(db) {
+      // An edited card may leave its time unedited (NULL), so it keeps following measured activity.
+      // SQLite cannot drop NOT NULL in place. Stored times stay as they are, typed or not: a card
+      // the owner has already read must not change its time in an upgrade.
+      db.exec(`
+        CREATE TABLE time_entry_override_next (
+          session_id TEXT NOT NULL, day TEXT NOT NULL, description TEXT, issue_key TEXT,
+          duration_ms INTEGER, deleted INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (session_id, day),
+          FOREIGN KEY (session_id, day) REFERENCES time_session_day(session_id, day)
+        );
+        INSERT INTO time_entry_override_next
+          (session_id, day, description, issue_key, duration_ms, deleted, updated_at)
+          SELECT session_id, day, description, issue_key, duration_ms, deleted, updated_at
+          FROM time_entry_override;
+        DROP TABLE time_entry_override;
+        ALTER TABLE time_entry_override_next RENAME TO time_entry_override;
+      `)
+    }
   }
 ]
 

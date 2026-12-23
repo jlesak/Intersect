@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { TimeEntry } from '@common/domain'
+import type { TimeEntry, TimeEntryUpdate } from '@common/domain'
 import { effectiveProject, indexOverrides, resolveJiraProject } from '@common/projectAssign'
 import { formatDuration, useSessionsStore } from '@renderer/features/sessions'
 import { useProjectsStore } from '@renderer/features/projects'
@@ -81,15 +81,19 @@ export function EntryCard({ entry, selected = false, onSelect }: {
     return discarded
   }
 
-  // Edited or pending fields come from drafts; untouched fields keep the exact current measurement.
-  // updateEntry is fire-and-forget and the board reloads only after it resolves, so committing one
-  // field while another already holds an uncommitted edit must carry that pending edit too, or the
-  // stale prop would silently revert it.
-  const draftPayload = () => ({
-    description: dirty.current.desc || pending.current.desc ? desc.trim() || entry.description : entry.description,
-    issueKey: dirty.current.key || pending.current.key ? normalizeIssueKey(key) : entry.issueKey,
-    durationMs: dirty.current.time || pending.current.time ? parseDuration(time) ?? entry.durationMs : entry.durationMs
-  })
+  // Only edited or pending fields are sent: a sent duration would stop an auto card from following
+  // later activity. The board reloads after updateEntry resolves, so a commit also carries a field
+  // whose own save is still pending, or that save failing would lose it.
+  const isEdited = (name: 'key' | 'desc' | 'time'): boolean =>
+    dirty.current[name] || pending.current[name]
+  const draftDescription = (): string => desc.trim() || entry.description
+  const editedFields = (): Partial<TimeEntryUpdate> => {
+    const update: Partial<TimeEntryUpdate> = {}
+    if (isEdited('desc')) update.description = draftDescription()
+    if (isEdited('key')) update.issueKey = normalizeIssueKey(key)
+    if (isEdited('time')) update.durationMs = parseDuration(time) ?? undefined
+    return update
+  }
 
   const commitKey = (): void => {
     editing.current.key = false
@@ -111,7 +115,7 @@ export function EntryCard({ entry, selected = false, onSelect }: {
     pending.current.key = true
     if (entry.source === 'group') void useTimeTrackingStore.getState()
       .updateGroup(entry.id, { issueKey })
-    else void useTimeTrackingStore.getState().updateEntry(entry, draftPayload())
+    else void useTimeTrackingStore.getState().updateEntry(entry, editedFields())
   }
 
   const commitDesc = (): void => {
@@ -134,7 +138,7 @@ export function EntryCard({ entry, selected = false, onSelect }: {
     pending.current.desc = true
     if (entry.source === 'group') void useTimeTrackingStore.getState()
       .updateGroup(entry.id, { description })
-    else void useTimeTrackingStore.getState().updateEntry(entry, draftPayload())
+    else void useTimeTrackingStore.getState().updateEntry(entry, editedFields())
   }
 
   const commitTime = (): void => {
@@ -152,16 +156,21 @@ export function EntryCard({ entry, selected = false, onSelect }: {
     // Untouched text is not an edit. The displayed format floors to whole minutes, so parsing it
     // back would differ from a session's ms-precise duration and a mere focus+blur would write an
     // override, silently rounding and freezing an auto card.
-    if (time === formatDuration(entry.durationMs)) return
+    // A time put back to the shown one also drops an earlier edit whose save failed.
+    if (time === formatDuration(entry.durationMs)) {
+      pending.current.time = false
+      return
+    }
     const durationMs = parseDuration(time)
     if (durationMs === null || durationMs === entry.durationMs) {
+      pending.current.time = false
       setTime(formatDuration(entry.durationMs))
       return
     }
     pending.current.time = true
     if (entry.source === 'group') void useTimeTrackingStore.getState()
       .updateGroup(entry.id, { durationMs })
-    else void useTimeTrackingStore.getState().updateEntry(entry, draftPayload())
+    else void useTimeTrackingStore.getState().updateEntry(entry, editedFields())
   }
 
   return (
@@ -209,7 +218,7 @@ export function EntryCard({ entry, selected = false, onSelect }: {
             <button type="button" className="ix-iconbtn" title="Resume" aria-label="Resume"
               onClick={() => useSessionsStore.getState().requestResume({
                 id: entry.sessionId, cwd: entry.cwd,
-                title: draftPayload().description
+                title: isEdited('desc') ? draftDescription() : entry.description
               }, 'card')}>
               <IconPlay width={11} height={11} />
             </button>

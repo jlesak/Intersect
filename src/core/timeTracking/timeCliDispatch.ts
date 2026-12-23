@@ -185,16 +185,19 @@ export function createTimeCliDispatcher(deps: TimeCliDispatchDeps) {
         return card(entry)
       })
       let next: TimeEntryUpdate | undefined
+      const change: Partial<TimeEntryUpdate> = {}
       if (cmd === 'add') next = { description: description(input.description),
         durationMs: duration(input.duration), issueKey: input.issue === undefined ? null : issue(input.issue) }
       if (cmd === 'edit') {
         if (input.duration === undefined && input.description === undefined &&
           input.issue === undefined && input.noIssue !== true) invalid('Edit needs a change.')
         if (input.issue !== undefined && input.noIssue === true) invalid('Choose one issue option.')
-        next = { description: input.description === undefined ? before[0].description :
-          description(input.description), durationMs: input.duration === undefined ?
-            before[0].durationMs : duration(input.duration), issueKey: input.noIssue === true ?
-            null : input.issue === undefined ? before[0].issueKey : issue(input.issue) }
+        if (input.description !== undefined) change.description = description(input.description)
+        if (input.duration !== undefined) change.durationMs = duration(input.duration)
+        if (input.issue !== undefined) change.issueKey = issue(input.issue)
+        if (input.noIssue === true) change.issueKey = null
+        const { description: text, durationMs, issueKey } = before[0]
+        next = { description: text, durationMs, issueKey, ...change }
       }
       if (cmd === 'group') {
         if (input.description !== undefined) description(input.description)
@@ -212,7 +215,7 @@ export function createTimeCliDispatcher(deps: TimeCliDispatchDeps) {
           ref = timeRef(entry)
           after = card(entry)
         } else if (cmd === 'edit') {
-          deps.service.updateEntryPrepared(refs[0], next!)
+          deps.service.updateEntryPrepared(refs[0], change)
           after = { ref, ...next }
         } else if (cmd === 'delete') deps.service.deleteEntryPrepared(refs[0])
         else if (cmd === 'group') {

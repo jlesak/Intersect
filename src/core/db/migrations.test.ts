@@ -583,6 +583,32 @@ describe('migrations', () => {
     expect(row.d).toBeNull()
   })
 
+  test('an edited card keeps its stored time while the time becomes optional', () => {
+    const db = new DatabaseSync(':memory:')
+    runMigrations(db, 35)
+    const addDay = db.prepare(`INSERT INTO time_session_day
+      (session_id, day, title, cwd, auto_description, first_timestamp, last_timestamp,
+       active_duration_ms, updated_at) VALUES (?, '2026-07-06', 't', '/w', 'a', 1, 2, 3, 4)`)
+    for (const id of ['kept', 'deleted', 'later']) addDay.run(id)
+    const addEdit = db.prepare(`INSERT INTO time_entry_override
+      (session_id, day, description, issue_key, duration_ms, deleted, updated_at)
+      VALUES (?, '2026-07-06', ?, ?, ?, ?, ?)`)
+    addEdit.run('kept', 'Owner text', 'AB-1', 360123, 0, 42)
+    addEdit.run('deleted', null, null, 60000, 1, 43)
+    const before = db.prepare('SELECT * FROM time_entry_override ORDER BY session_id').all()
+
+    runMigrations(db)
+
+    expect(db.prepare('SELECT * FROM time_entry_override ORDER BY session_id').all()).toEqual(before)
+    addEdit.run('later', 'Only text', null, null, 0, 44)
+    expect(db.prepare(`SELECT duration_ms AS d FROM time_entry_override WHERE session_id = 'later'`)
+      .get()).toEqual({ d: null })
+    // One edit per session and day, and only for a captured day, as before.
+    expect(() => addEdit.run('kept', null, null, null, 0, 45)).toThrow(/UNIQUE/)
+    db.exec('PRAGMA foreign_keys = ON')
+    expect(() => addEdit.run('unknown', null, null, null, 0, 46)).toThrow(/FOREIGN KEY/)
+  })
+
   test('tabs gains the suspend columns and the session_lifecycle_events audit table', () => {
     const db = new DatabaseSync(':memory:')
     runMigrations(db)

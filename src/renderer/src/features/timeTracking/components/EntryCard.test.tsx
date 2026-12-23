@@ -98,16 +98,12 @@ describe('EntryCard description editing', () => {
     expect(field('Description').value).toBe('Fix the login redirect')
   })
 
-  test('typing then blurring commits the full update payload', () => {
+  test('typing then blurring commits only the changed field', () => {
     render()
     const input = field('Description')
     type(input, 'Fix the logout flow')
     blur(input)
-    expect(updateEntry).toHaveBeenCalledWith(ENTRY, {
-      description: 'Fix the logout flow',
-      issueKey: 'PROJ-611',
-      durationMs: 60 * 60_000
-    })
+    expect(updateEntry).toHaveBeenCalledWith(ENTRY, { description: 'Fix the logout flow' })
   })
 
   test('Enter commits exactly once', () => {
@@ -116,11 +112,7 @@ describe('EntryCard description editing', () => {
     type(input, 'Refactor the parser')
     press(input, 'Enter')
     expect(updateEntry).toHaveBeenCalledTimes(1)
-    expect(updateEntry).toHaveBeenCalledWith(ENTRY, {
-      description: 'Refactor the parser',
-      issueKey: 'PROJ-611',
-      durationMs: 60 * 60_000
-    })
+    expect(updateEntry).toHaveBeenCalledWith(ENTRY, { description: 'Refactor the parser' })
   })
 
   test('Escape reverts the draft without committing', () => {
@@ -154,27 +146,22 @@ describe('EntryCard description editing', () => {
     type(keyInput, 'ab-9')
     blur(keyInput)
     // No reload happened, so the entry prop still shows the old issue key; the description commit
-    // must assemble its payload from the live drafts, not the stale prop.
+    // must still carry the key, and must not send the time, which nobody edited.
     const descInput = field('Description')
     type(descInput, 'Ship the fix')
     blur(descInput)
     expect(updateEntry).toHaveBeenLastCalledWith(ENTRY, {
       description: 'Ship the fix',
-      issueKey: 'AB-9',
-      durationMs: 60 * 60_000
+      issueKey: 'AB-9'
     })
   })
 
-  test('editing the issue key carries the description in its payload', () => {
+  test('editing the issue key sends the issue key alone', () => {
     render()
     const input = field('Issue key')
     type(input, 'ab-9')
     blur(input)
-    expect(updateEntry).toHaveBeenCalledWith(ENTRY, {
-      description: 'Fix the login redirect',
-      issueKey: 'AB-9',
-      durationMs: 60 * 60_000
-    })
+    expect(updateEntry).toHaveBeenCalledWith(ENTRY, { issueKey: 'AB-9' })
   })
 })
 
@@ -208,11 +195,25 @@ test('focused untouched duration follows new measurement on blur without creatin
   expect(input.value).toBe('2h 0m')
 })
 
-test('editing only description preserves the exact measured milliseconds', () => {
-  render({ ...ENTRY, durationMs: 300001 })
-  type(field('Description'), 'Exact milliseconds')
+test.each(['6m', 'abc'])('a time put back with "%s" after a failed save is not sent later', text => {
+  render({ ...ENTRY, durationMs: 360123 })
+  const time = field('Time spent')
+  type(time, '2h')
+  blur(time)
+  // The save failed: the entry never changes.
+  type(time, text)
+  blur(time)
+  expect(time.value).toBe('6m')
+  type(field('Description'), 'New text')
   blur(field('Description'))
-  expect(updateEntry).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ durationMs: 300001 }))
+  expect(updateEntry).toHaveBeenLastCalledWith(expect.anything(), { description: 'New text' })
+})
+
+test('editing only the time sends the time alone', () => {
+  render({ ...ENTRY, durationMs: 300001 })
+  type(field('Time spent'), '45m')
+  blur(field('Time spent'))
+  expect(updateEntry).toHaveBeenCalledWith(expect.anything(), { durationMs: 45 * 60_000 })
 })
 
 
