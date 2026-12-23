@@ -48,9 +48,10 @@ export interface TimeTrackingService {
   /** Force a session re-scan from disk, then return the fresh week. */
   refreshWeek(weekStart: string): Promise<TimeEntry[]>
   addManual(input: NewManualTimeEntry): TimeEntry
-  updateEntry(ref: TimeEntryRef, update: TimeEntryUpdate): Promise<TimeEntry>
+  /** Change only the given fields. An auto card keeps deriving every field that was never given. */
+  updateEntry(ref: TimeEntryRef, update: Partial<TimeEntryUpdate>): Promise<TimeEntry>
   deleteEntry(ref: TimeEntryRef): Promise<void>
-  updateEntryPrepared(ref: TimeEntryRef, update: TimeEntryUpdate): void
+  updateEntryPrepared(ref: TimeEntryRef, update: Partial<TimeEntryUpdate>): void
   deleteEntryPrepared(ref: TimeEntryRef): void
   groupEntries(refs: TimeEntryRef[]): string
   groupDayByIssue(day: string): string[]
@@ -107,7 +108,7 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
       firstTimestamp: row.firstTimestamp, lastTimestamp: row.lastTimestamp,
       description: override?.description ?? row.summary ?? row.autoDescription,
       issueKey: override ? override.issueKey : issueKeyFromBranch(row.gitBranch),
-      durationMs: override ? override.durationMs : row.activeDurationMs }
+      durationMs: override?.durationMs ?? row.activeDurationMs }
   }
 
   function validateRef(ref: TimeEntryRef): void {
@@ -194,7 +195,7 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
       firstTimestamp: row.firstTimestamp, lastTimestamp: row.lastTimestamp,
       description: override?.description ?? row.summary ?? row.autoDescription,
       issueKey: override ? override.issueKey : issueKeyFromBranch(row.gitBranch),
-      durationMs: override ? override.durationMs : row.activeDurationMs }
+      durationMs: override?.durationMs ?? row.activeDurationMs }
   }
 
   return {
@@ -275,16 +276,32 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
     updateEntryPrepared(ref, update) {
       validateRef(ref)
       if (ref.source === 'group') { this.updateGroup(ref.id, update); return }
-      assertDuration(update.durationMs)
-      if (!update.description.trim()) throw new Error('A description is required')
-      if (ref.source === 'manual') { deps.manual.update(ref.id, update); return }
+      if (update.durationMs !== undefined) assertDuration(update.durationMs)
+      if (update.description !== undefined && !update.description.trim())
+        throw new Error('A description is required')
+      if (ref.source === 'manual') {
+        const current = deps.manual.get(ref.id)
+        deps.manual.update(ref.id, {
+          description: update.description ?? current.description,
+          issueKey: update.issueKey === undefined ? current.issueKey : update.issueKey,
+          durationMs: update.durationMs ?? current.durationMs
+        })
+        return
+      }
       const row = deps.snapshots.get(ref.sessionId, ref.day)
       if (!row) throw new Error(`Unknown session day: ${ref.sessionId}:${ref.day}`)
       const existing = deps.overrides.get(ref.sessionId, ref.day)
       const shownDescription = existing?.description ?? row.summary ?? row.autoDescription
-      deps.overrides.upsert(ref.sessionId, ref.day, { ...update,
-        description: update.description === shownDescription ? existing?.description ?? null :
-          update.description, deleted: false })
+      const describes = update.description !== undefined && update.description !== shownDescription
+      const shownIssueKey = existing ? existing.issueKey : issueKeyFromBranch(row.gitBranch)
+      // A field the user did not edit stays null, so the card keeps following a later summary and
+      // later activity.
+      deps.overrides.upsert(ref.sessionId, ref.day, {
+        description: describes ? update.description! : existing?.description ?? null,
+        issueKey: update.issueKey === undefined ? shownIssueKey : update.issueKey,
+        durationMs: update.durationMs ?? existing?.durationMs ?? null,
+        deleted: false
+      })
     },
 
     async deleteEntry(ref) {

@@ -16,7 +16,7 @@ export const addManual = (input: NewManualTimeEntry): Promise<TimeEntry> =>
   ipc().timeTracking.addManual(input)
 export const updateEntry = (
   ref: TimeEntryRef,
-  update: TimeEntryUpdate
+  update: Partial<TimeEntryUpdate>
 ): Promise<TimeEntry> => ipc().timeTracking.updateEntry(ref, update)
 export const deleteEntry = (ref: TimeEntryRef): Promise<void> =>
   ipc().timeTracking.deleteEntry(ref)

@@ -355,8 +355,11 @@ export interface IpcApi {
     /** Re-scan the Claude Code session index from disk, then return the fresh week. */
     refreshWeek(weekStart: string): Promise<TimeEntry[]>
     addManual(input: NewManualTimeEntry): Promise<TimeEntry>
-    /** Edit time/issue key on any card; an auto edit persists as an override keyed by session and day. */
-    updateEntry(ref: TimeEntryRef, update: TimeEntryUpdate): Promise<TimeEntry>
+    /**
+     * Edit any card; an auto edit persists as an override keyed by session and day. Send only the
+     * fields the user changed: a sent duration stops an auto card from following later activity.
+     */
+    updateEntry(ref: TimeEntryRef, update: Partial<TimeEntryUpdate>): Promise<TimeEntry>
     /** Delete a card. An auto card is tombstoned so it never resurrects on a later re-scan. */
     deleteEntry(ref: TimeEntryRef): Promise<void>
     groupEntries(refs: TimeEntryRef[]): Promise<string>

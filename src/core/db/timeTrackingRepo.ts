@@ -84,8 +84,8 @@ export function createManualTimeEntryRepo(db: DatabaseSync, deps: RepoDeps): Man
 }
 
 /**
- * The user's persisted edit of one auto entry, keyed by the Claude Code session id. Both editable
- * fields are snapshots taken when the edit happened (so a cleared issue key is simply null, no
+ * The user's persisted edit of one auto entry, keyed by the Claude Code session id and day. The
+ * issue key is a snapshot taken when the edit happened (so a cleared key is simply null, no
  * sentinel needed); `deleted` tombstones the card so a re-scan cannot bring it back.
  */
 export interface TimeOverride {
@@ -94,7 +94,8 @@ export interface TimeOverride {
   /** The user's edited description, or null when never edited (the board derives it instead). */
   description: string | null
   issueKey: string | null
-  durationMs: number
+  /** The user's edited time, or null when never edited (the card follows measured activity). */
+  durationMs: number | null
   deleted: boolean
 }
 
@@ -103,7 +104,7 @@ interface OverrideRow {
   day: string
   description: string | null
   issue_key: string | null
-  duration_ms: number
+  duration_ms: number | null
   deleted: number
 }
 

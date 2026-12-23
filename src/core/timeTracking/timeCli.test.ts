@@ -216,6 +216,31 @@ test('group, edit, ungroup and delete are audited once each and reject old resol
   t.db.close()
 })
 
+test('a text edit leaves an auto card and its group following later activity', async () => {
+  const t = setup()
+  const measure = (activeDurationMs: number) => t.snapshots.upsert({ sessionId: 's1', day: t.day,
+    title: 'Title', cwd: '/work', gitBranch: null, autoDescription: 'Auto', firstTimestamp: 1,
+    lastTimestamp: activeDurationMs, activeDurationMs })
+  measure(360_000)
+  const auto = `auto:s1:${t.day}`
+  const total = async () => ((await t.dispatch({ command: 'list', day: t.day }))
+    .value as { durationMs: number }[]).reduce((sum, entry) => sum + entry.durationMs, 0)
+  expect((await t.dispatch({ command: 'edit', actor: 'user', ref: auto,
+    description: 'Owner text' })).code).toBe(0)
+  measure(1_080_000)
+  expect(await total()).toBe(1_080_000)
+
+  const call = (await t.dispatch({ command: 'add', actor: 'user', day: t.day, duration: '1m',
+    description: 'Call' })).value as { ref: string }
+  const group = (await t.dispatch({ command: 'group', actor: 'user', refs: [auto, call.ref] }))
+    .value as { ref: string }
+  expect((await t.dispatch({ command: 'edit', actor: 'user', ref: group.ref,
+    description: 'Group text' })).code).toBe(0)
+  measure(1_200_000)
+  expect(await total()).toBe(1_260_000)
+  t.db.close()
+})
+
 test('audit rows preserve before and after values for every CLI write', async () => {
   const t = setup()
   const add = async (description: string, duration: string) => {

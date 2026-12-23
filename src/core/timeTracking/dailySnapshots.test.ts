@@ -6,6 +6,7 @@ import { createManualTimeEntryRepo, createRunningTimerRepo, createTimeOverrideRe
 import { createSessionIndex } from '../sessions/sessionIndex'
 import { createTimeTracking } from './timeTracking'
 import { createTimeSessionDayRepo } from '../db/timeSessionDayRepo'
+import { createTimeEntryGroupRepo } from '../db/timeEntryGroupRepo'
 import { createAppStateRepo } from '../db/appStateRepo'
 import { createSessionSnapshots } from './sessionSnapshots'
 import { createSettingsRepo } from '../db/settingsRepo'
@@ -34,6 +35,7 @@ function setup(content: string, cwd = '/synthetic/intersect', database?: Databas
     userDataDir: cwd, atomically: fn => tx(db, fn), changed, failed: () => {} })
   const service = createTimeTracking({ snapshots, scanner, isResumable: id => sessions.isResumable(id),
     settings, userDataDir: cwd, manual: createManualTimeEntryRepo(db, deps),
+    groups: createTimeEntryGroupRepo(db, deps),
     overrides: createTimeOverrideRepo(db, deps), timer: createRunningTimerRepo(db, deps),
     now: deps.now, atomically: fn => tx(db, fn)
   })
@@ -99,6 +101,60 @@ test('editing only time or issue key leaves description free for a later summary
   t.snapshots.saveSummary('session', WEEK, before.source === 'auto' ? before.lastTimestamp : 0,
     { summary: 'Nový popis práce.', isWork: true })
   expect((await t.service.getWeek(WEEK))[0].description).toBe('Nový popis práce.')
+})
+
+const sixMinutes = [line('2026-07-06T09:00:00'), line('2026-07-06T09:06:00')]
+const eighteenMinutes = [...sixMinutes, line('2026-07-06T09:12:00'), line('2026-07-06T09:18:00')]
+
+test.each([
+  { edit: 'description', change: { description: 'Owner text' } },
+  { edit: 'issue key', change: { issueKey: 'OWNER-9' } }
+])('editing only the $edit leaves the time growing with later activity', async ({ change }) => {
+  const t = setup(sixMinutes.join('\n'))
+  await t.service.refreshWeek(WEEK)
+  const updated = await t.service.updateEntry(ref(), change)
+  expect(updated).toMatchObject({ ...change, durationMs: 360000 })
+  t.files.set('/synthetic/project/session.jsonl', eighteenMinutes.join('\n'))
+  const [after] = await t.service.refreshWeek(WEEK)
+  expect(after).toMatchObject({ ...change, durationMs: 1080000 })
+})
+
+test('an edited time stays fixed through later activity and a later description edit', async () => {
+  const t = setup(sixMinutes.join('\n'))
+  await t.service.refreshWeek(WEEK)
+  await t.service.updateEntry(ref(), edit)
+  await t.service.updateEntry(ref(), { description: 'Second text' })
+  t.files.set('/synthetic/project/session.jsonl', eighteenMinutes.join('\n'))
+  const [after] = await t.service.refreshWeek(WEEK)
+  expect(after).toMatchObject({ description: 'Second text', durationMs: 60000 })
+})
+
+test('a time set to exactly the measured value is an edit and stays fixed', async () => {
+  const t = setup(sixMinutes.join('\n'))
+  await t.service.refreshWeek(WEEK)
+  await t.service.updateEntry(ref(), { durationMs: 360000 })
+  t.files.set('/synthetic/project/session.jsonl', eighteenMinutes.join('\n'))
+  expect((await t.service.refreshWeek(WEEK))[0].durationMs).toBe(360000)
+})
+
+test('editing one field of a manual entry keeps the others', async () => {
+  const t = setup('')
+  const { id } = t.service.addManual({ day: WEEK, description: 'Call', issueKey: 'AB-1', durationMs: 60000 })
+  const manualRef = { source: 'manual' as const, id }
+  await t.service.updateEntry(manualRef, { description: 'Long call' })
+  expect(await t.service.updateEntry(manualRef, { issueKey: null }))
+    .toMatchObject({ description: 'Long call', issueKey: null, durationMs: 60000 })
+})
+
+test('a group total grows when a member had only its description edited', async () => {
+  const t = setup(sixMinutes.join('\n'))
+  await t.service.refreshWeek(WEEK)
+  await t.service.updateEntry(ref(), { description: 'Owner text' })
+  const manual = t.service.addManual({ day: WEEK, description: 'Call', issueKey: null, durationMs: 60000 })
+  t.service.groupEntries([ref(), { source: 'manual', id: manual.id }])
+  t.files.set('/synthetic/project/session.jsonl', eighteenMinutes.join('\n'))
+  const [group] = await t.service.refreshWeek(WEEK)
+  expect(group).toMatchObject({ source: 'group', durationMs: 1140000 })
 })
 
 test('first continuation adds the capped gap to Monday, later Tuesday activity never changes Monday', async () => {
