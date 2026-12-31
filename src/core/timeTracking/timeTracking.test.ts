@@ -88,7 +88,7 @@ describe('timeTracking service', () => {
     expect(week).toEqual([
       {
         id: 'mon:2026-07-06',
-        sessionId: 'mon', cwd: '/repo/mon', resumable: true, isWork: null, workConfirmed: false,
+        sessionId: 'mon', measuredDay: '2026-07-06', cwd: '/repo/mon', resumable: true, isWork: null, workConfirmed: false,
         firstTimestamp: at(6, 9), lastTimestamp: at(6, 15),
         source: 'auto',
         day: '2026-07-06',
@@ -98,7 +98,7 @@ describe('timeTracking service', () => {
       },
       {
         id: 'wed:2026-07-08',
-        sessionId: 'wed', cwd: '/repo/wed', resumable: true, isWork: null, workConfirmed: false,
+        sessionId: 'wed', measuredDay: '2026-07-08', cwd: '/repo/wed', resumable: true, isWork: null, workConfirmed: false,
         firstTimestamp: at(6, 9), lastTimestamp: at(8, 11),
         source: 'auto',
         day: '2026-07-08',
@@ -134,6 +134,8 @@ describe('timeTracking service', () => {
       description: 'Edited',
       issueKey: null,
       durationMs: 45 * 60_000,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: false
     })
     const [e] = await svc.getWeek(WEEK)
@@ -143,7 +145,8 @@ describe('timeTracking service', () => {
 
   test('a tombstoned session yields no card', async () => {
     const svc = make([session('s1')])
-    overrides.upsert('s1', WEEK, { description: null, issueKey: null, durationMs: 0, deleted: true })
+    overrides.upsert('s1', WEEK, { description: null, issueKey: null, durationMs: 0,
+      issueKeyEdited: true, shownDay: null, deleted: true })
     expect(await svc.getWeek(WEEK)).toEqual([])
   })
 
@@ -256,6 +259,8 @@ describe('timeTracking service', () => {
       description: 'Edited',
       issueKey: 'AB-12',
       durationMs: 5,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: true
     })
   })
@@ -291,7 +296,8 @@ describe('timeTracking service', () => {
       durationMs: 5 * 60_000
     })
     make([session('gone')])
-    overrides.upsert('gone', WEEK, { description: null, issueKey: null, durationMs: 1, deleted: true })
+    overrides.upsert('gone', WEEK, { description: null, issueKey: null, durationMs: 1,
+      issueKeyEdited: true, shownDay: null, deleted: true })
 
     await svc.refreshWeek(WEEK)
 
@@ -322,6 +328,19 @@ describe('timeTracking service', () => {
     await expect(
       svc.updateEntry({ source: 'auto', sessionId: 's1', day: WEEK }, { description: 'x', issueKey: null, durationMs: -1 })
     ).rejects.toThrow(/positive/)
+  })
+
+  test('one entry holds at most 24 hours, on every way to write a time', async () => {
+    const svc = make([session('s1')])
+    const day = 24 * 60 * 60_000
+    const valid = { day: WEEK, description: 'standup', issueKey: null, durationMs: day }
+    const created = svc.addManual(valid)
+    const manualRef = { source: 'manual' as const, id: created.id }
+    const autoRef = { source: 'auto' as const, sessionId: 's1', day: WEEK }
+    expect(() => svc.addManual({ ...valid, durationMs: day + 1 })).toThrow(/24 hours/)
+    await expect(svc.updateEntry(manualRef, { durationMs: day + 1 })).rejects.toThrow(/24 hours/)
+    await expect(svc.updateEntry(autoRef, { durationMs: day + 1 })).rejects.toThrow(/24 hours/)
+    expect((await svc.updateEntry(autoRef, { durationMs: day })).durationMs).toBe(day)
   })
 
   test('auto entries log active time, not wall-clock duration', async () => {
@@ -363,6 +382,8 @@ describe('timeTracking service', () => {
       description: null,
       issueKey: 'AB-2',
       durationMs: 20 * 60_000,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: false
     })
     const [e] = await svc.getWeek(WEEK)
@@ -390,6 +411,17 @@ describe('timeTracking service', () => {
   // The clock starts at 2026-07-28 10:00 (see the shared beforeEach), so every span below is
   // stated relative to that and every expected day key follows from it.
   describe('the work timer', () => {
+    test('a timer left running over a weekend logs its whole span, and the entry stays editable', async () => {
+      const svc = make([])
+      svc.startTimer('Long work', null)
+      advance(60 * 60 * 60_000)
+      const logged = svc.stopTimer()!
+      expect(logged.durationMs).toBe(60 * 60 * 60_000)
+      expect(svc.getRunningTimer()).toBeNull()
+      const renamed = await svc.updateEntry({ source: 'manual', id: logged.id }, { description: 'Renamed' })
+      expect(renamed).toMatchObject({ description: 'Renamed', durationMs: 60 * 60 * 60_000 })
+    })
+
     test('nothing is running before the first start', () => {
       expect(make([]).getRunningTimer()).toBeNull()
     })

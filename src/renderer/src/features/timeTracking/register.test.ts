@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 vi.mock('./ipc')
 vi.mock('./agentRuntimeIpc')
+vi.mock('./meetingsIpc')
 import type { TimeEntry } from '@common/domain'
 import { dayKeyOf, weekStartOf } from '@common/week'
 import {

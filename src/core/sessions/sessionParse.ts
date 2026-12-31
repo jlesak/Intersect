@@ -183,6 +183,20 @@ const isNonMetaUser = (r: RawLine): boolean => isUser(r) && r.isMeta !== true
 export interface ParsedSession {
   summary: SessionSummary
   timestamps: number[]
+  /** Every switch of the git branch, oldest first. */
+  branches: BranchMark[]
+}
+
+/** The moment a session was first seen on a branch; 0 when no record carried a time yet. */
+export interface BranchMark {
+  timestamp: number
+  branch: string
+}
+
+/** The marks in time order, without the ones that repeat the branch before them. */
+function branchSwitches(marks: BranchMark[]): BranchMark[] {
+  const ordered = [...marks].sort((a, b) => a.timestamp - b.timestamp)
+  return ordered.filter((mark, i) => mark.branch !== ordered[i - 1]?.branch)
 }
 
 export function parseSummary(filePath: string, lines: string[]): SessionSummary {
@@ -203,15 +217,19 @@ export function parseSession(filePath: string, lines: string[]): ParsedSession {
   let messageCount = 0
   const userPrompts: string[] = []
   const timestamps: number[] = []
+  const branchMarks: BranchMark[] = []
+  let seenTimestamp = 0
 
   for (const record of records) {
     if (!cwd) {
       const c = nonEmpty(record.cwd)
       if (c) cwd = c
     }
-    if (gitBranch === null) {
-      const b = nonEmpty(record.gitBranch)
-      if (b) gitBranch = b
+    seenTimestamp = parseTimestamp(record.timestamp) || seenTimestamp
+    const branch = nonEmpty(record.gitBranch)
+    if (branch) {
+      gitBranch ??= branch
+      branchMarks.push({ timestamp: seenTimestamp, branch })
     }
     if (!aiTitle && record.type === 'ai-title') {
       const t = nonEmpty(record.aiTitle)
@@ -247,6 +265,7 @@ export function parseSession(filePath: string, lines: string[]): ParsedSession {
 
   return {
     timestamps,
+    branches: branchSwitches(branchMarks),
     summary: {
       id,
       filePath,

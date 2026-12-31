@@ -901,6 +901,19 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE time_entry_override_next RENAME TO time_entry_override;
       `)
     }
+  },
+  {
+    version: 37,
+    up(db) {
+      // An edited card follows the branch until the owner edits its issue key, and it can be shown
+      // on another day than the one it was measured on. Cards edited before this version keep the
+      // key they show: the old rows do not say whether the owner typed it.
+      db.exec(`
+        ALTER TABLE time_entry_override ADD COLUMN issue_key_edited INTEGER NOT NULL DEFAULT 1
+          CHECK (issue_key_edited IN (0, 1));
+        ALTER TABLE time_entry_override ADD COLUMN shown_day TEXT;
+      `)
+    }
   }
 ]
 

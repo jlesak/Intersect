@@ -3,6 +3,9 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { TimeEntry } from '@common/domain'
 
 vi.mock('../ipc')
+vi.mock('../refreshBoard')
+import { useMeetingsStore } from '../meetingsStore'
+import { refreshBoard } from '../refreshBoard'
 import { useTimeTrackingStore } from '../store'
 import { SidebarTimeTracking } from './SidebarTimeTracking'
 
@@ -24,18 +27,25 @@ test('lists the shown week by issue, heaviest first, with unattributed time last
   expect(rows).toEqual([['ABC-1', '1h 15m'], ['ABC-2', '1h 0m'], ['No issue', '4h 0m']])
 })
 
-test('Refresh asks for a re-scan, and cannot be asked twice while one runs', () => {
-  const refresh = vi.fn(() => Promise.resolve())
-  useTimeTrackingStore.setState({ status: 'ready', refresh })
+test('Refresh cannot be asked twice while the sessions are read, and a slow calendar does not block it', () => {
+  useTimeTrackingStore.setState({ status: 'ready' })
   render(<SidebarTimeTracking />)
   const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh' })
   button.focus()
   fireEvent.click(button)
-  expect(refresh).toHaveBeenCalledOnce()
+  expect(refreshBoard).toHaveBeenCalledOnce()
+  const spins = (): boolean => button.querySelector('.ix-spinner') !== null
+  expect(spins()).toBe(false)
+  act(() => useMeetingsStore.setState({ loading: true }))
+  expect(spins()).toBe(true)
+  fireEvent.click(button)
+  expect(refreshBoard).toHaveBeenCalledTimes(2)
+  act(() => useMeetingsStore.setState({ loading: false }))
   act(() => useTimeTrackingStore.setState({ status: 'loading' }))
+  expect(spins()).toBe(true)
   expect(button.getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(button)
-  expect(refresh).toHaveBeenCalledOnce()
+  expect(refreshBoard).toHaveBeenCalledTimes(2)
   // A disabled button would have dropped the keyboard to the page.
   expect(document.activeElement).toBe(button)
 })

@@ -1,6 +1,8 @@
 import type {
   NewManualTimeEntry,
+  RestoredEntry,
   RunningTimer,
+  SingleEntryRef,
   TimeEntry,
   TimeEntryRef,
   TimeEntryUpdate
@@ -18,8 +20,12 @@ export const updateEntry = (
   ref: TimeEntryRef,
   update: Partial<TimeEntryUpdate>
 ): Promise<TimeEntry> => ipc().timeTracking.updateEntry(ref, update)
-export const deleteEntry = (ref: TimeEntryRef): Promise<void> =>
+export const deleteEntry = (ref: SingleEntryRef): Promise<string> =>
   ipc().timeTracking.deleteEntry(ref)
+export const undoDelete = (token: string): Promise<RestoredEntry> =>
+  ipc().timeTracking.undoDelete(token)
+export const moveEntry = (ref: TimeEntryRef, day: string): Promise<void> =>
+  ipc().timeTracking.moveEntry(ref, day)
 export const groupEntries = (refs: TimeEntryRef[]): Promise<string> =>
   ipc().timeTracking.groupEntries(refs)
 export const groupDayByIssue = (day: string): Promise<string[]> =>

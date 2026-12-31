@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, test, vi } from 'vitest'
+import type { TimeEntry } from '@common/domain'
 import { runMigrations } from '../db/migrations'
 import { makeTestDb, makeTestDeps } from '../db/testkit'
 import { createManualTimeEntryRepo, createRunningTimerRepo, createTimeOverrideRepo } from '../db/timeTrackingRepo'
@@ -16,9 +17,8 @@ import { tx } from '../db/tx'
 const WEEK = '2026-07-06'
 const dbs: DatabaseSync[] = []
 afterEach(() => { for (const db of dbs.splice(0)) db.close() })
-const line = (timestamp: string, cwd = '/work/project'): string => JSON.stringify({
-  type: 'user', timestamp, cwd, gitBranch: 'feature/ABC-12', message: { content: 'Implement search' }
-})
+const line = (timestamp: string, cwd = '/work/project', gitBranch = 'feature/ABC-12'): string =>
+  JSON.stringify({ type: 'user', timestamp, cwd, gitBranch, message: { content: 'Implement search' } })
 function setup(content: string, cwd = '/synthetic/intersect', database?: DatabaseSync) {
   const db = database ?? makeTestDb()
   if (!dbs.includes(db)) dbs.push(db)
@@ -50,6 +50,50 @@ test('raw two-day activity yields two exact daily cards, never one moving sessio
   expect((await service.refreshWeek(WEEK)).map(e => [e.day, e.durationMs])).toEqual([
     ['2026-07-06', 900000], ['2026-07-07', 360000]
   ])
+})
+
+const work = (day: string, branches: string[]): string => branches.map((branch, i) =>
+  line(`${day}T09:0${i}:00`, '/work/project', branch)).join('\n')
+const keys = (entries: TimeEntry[]) => entries.map(entry => [entry.day, entry.issueKey])
+
+test('the issue key comes from the last branch of the day that has one', async () => {
+  const { service } = setup(work(WEEK, ['main', 'main', 'feature/ABC-1-first', 'feature/ABC-2-next',
+    'feature/ABC-2-next', 'cleanup', 'main']))
+  expect(keys(await service.refreshWeek(WEEK))).toEqual([[WEEK, 'ABC-2']])
+})
+
+test('a day without a branch with a key takes the last one before it, never a later one', async () => {
+  const { service } = setup([
+    work('2026-07-06', ['main', 'main', 'main', 'main', 'main', 'main']),
+    work('2026-07-07', ['feature/ABC-1', 'feature/ABC-2', 'main', 'main', 'main', 'main']),
+    work('2026-07-08', ['main', 'main', 'main', 'main', 'main', 'main']),
+    work('2026-07-09', ['main', 'main', 'main', 'main', 'feature/ABC-3', 'main'])
+  ].join('\n'))
+  expect(keys(await service.refreshWeek(WEEK))).toEqual([['2026-07-06', null],
+    ['2026-07-07', 'ABC-2'], ['2026-07-08', 'ABC-2'], ['2026-07-09', 'ABC-3']])
+})
+
+test('the key follows a branch switch until the owner edits the key itself', async () => {
+  const t = setup(work(WEEK, ['main', 'main', 'main', 'feature/ABC-1', 'feature/ABC-1', 'feature/ABC-1']))
+  await t.service.refreshWeek(WEEK)
+  const card = { source: 'auto' as const, sessionId: 'session', day: WEEK }
+  const switchTo = (branch: string) => t.files.set('/synthetic/project/session.jsonl',
+    work(WEEK, ['main', 'main', 'main', 'feature/ABC-1', 'feature/ABC-1', 'feature/ABC-1', branch]))
+
+  await t.service.updateEntry(card, { description: 'Owner text' })
+  await t.service.updateEntry(card, { durationMs: 900_000 })
+  switchTo('feature/ABC-2')
+  expect(keys(await t.service.refreshWeek(WEEK))).toEqual([[WEEK, 'ABC-2']])
+
+  await t.service.updateEntry(card, { issueKey: 'XYZ-9' })
+  switchTo('feature/ABC-3')
+  expect(keys(await t.service.refreshWeek(WEEK))).toEqual([[WEEK, 'XYZ-9']])
+
+  // A key the owner cleared stays cleared, also after another edit.
+  await t.service.updateEntry(card, { issueKey: null })
+  await t.service.updateEntry(card, { description: 'Other text' })
+  switchTo('feature/ABC-4')
+  expect(keys(await t.service.refreshWeek(WEEK))).toEqual([[WEEK, null]])
 })
 
 test.each([299000, 299999, 300000, 300001])('threshold uses measured milliseconds: %i', async duration => {
@@ -252,9 +296,10 @@ test('legacy adoption preserves exact values on last day once, retaining absent 
   t.files.set('/synthetic/project/deleted.jsonl', twoDays)
   t.files.set('/synthetic/project/invalid.jsonl', line('invalid'))
   await t.service.refreshWeek(WEEK)
+  const kept = { issue_key_edited: 1, shown_day: null }
   expect(t.db.prepare('SELECT * FROM time_entry_override ORDER BY session_id').all()).toEqual([
-    { session_id: 'deleted', day: '2026-07-07', description: null, issue_key: 'ABC-8', duration_ms: 13, deleted: 1, updated_at: 43 },
-    { session_id: 'session', day: '2026-07-07', description: 'Legacy text', issue_key: null, duration_ms: 7200123, deleted: 0, updated_at: 42 }
+    { session_id: 'deleted', day: '2026-07-07', description: null, issue_key: 'ABC-8', duration_ms: 13, deleted: 1, updated_at: 43, ...kept },
+    { session_id: 'session', day: '2026-07-07', description: 'Legacy text', issue_key: null, duration_ms: 7200123, deleted: 0, updated_at: 42, ...kept }
   ])
   const unresolved = t.db.prepare('SELECT * FROM time_entry_override_legacy ORDER BY session_id').all()
   expect(unresolved).toEqual([
@@ -287,7 +332,8 @@ test('conflicting day override wins without discarding unresolved legacy data', 
   const t = setup(twoDays, '/synthetic/intersect', legacyDb())
   t.snapshots.upsert({ sessionId: 'session', day: '2026-07-07', title: '', cwd: '', gitBranch: null,
     autoDescription: '', firstTimestamp: 1, lastTimestamp: 2, activeDurationMs: 300000 })
-  createTimeOverrideRepo(t.db, makeTestDeps()).upsert('session', '2026-07-07', { ...edit, deleted: false })
+  createTimeOverrideRepo(t.db, makeTestDeps()).upsert('session', '2026-07-07', { ...edit,
+    issueKeyEdited: true, shownDay: null, deleted: false })
   await t.scanner.scan()
   expect((await t.service.getWeek(WEEK))[1].description).toBe('Owner text')
   expect(t.db.prepare("SELECT updated_at FROM time_entry_override_legacy WHERE session_id='session'").get()).toEqual({ updated_at: 42 })

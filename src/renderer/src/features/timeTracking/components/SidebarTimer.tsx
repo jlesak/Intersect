@@ -3,7 +3,8 @@ import { TimerControl } from './TimerControl'
 
 /**
  * The running timer in the app shell, so a timer started in Time Tracking stays visible and
- * stoppable from the PR board, a terminal, or anywhere else the user has gone. It renders nothing
+ * stoppable from the PR board, a terminal, or anywhere else the user has gone. The sidebar leaves
+ * it out while Time Tracking is open, which shows the same timer itself. It renders nothing
  * while nothing runs: an idle app would otherwise carry a second Start button competing with the
  * one in the Time Tracking topbar.
  *

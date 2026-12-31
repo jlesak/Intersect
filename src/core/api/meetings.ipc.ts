@@ -1,5 +1,6 @@
 import { type WireRoutes } from '@common/coreBridge'
 import { Channel, type IpcApi } from '@common/ipc'
+import { weekdayKeys } from '@common/week'
 import type { MeetingsService } from '../meetings/meetings'
 import type { MeetingProposals } from '../timeTracking/meetingProposals'
 
@@ -12,7 +13,8 @@ export function createMeetingsHandlers(deps: {
     get: async (day) => deps.meetings.get(day),
     open: (day) => deps.meetings.open(day),
     refresh: (day) => deps.meetings.refresh(day),
-    listProposals: async (day) => deps.proposals.list(day),
+    listProposals: async (weekStart) =>
+      weekdayKeys(weekStart).flatMap((day) => deps.proposals.list(day)),
     accept: async (source, externalId) => {
       const entry = deps.proposals.accept(source, externalId)
       if (entry) deps.changed()

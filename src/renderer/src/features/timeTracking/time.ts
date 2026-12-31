@@ -1,29 +1,28 @@
-import type { AgentRuntimeDay, TimeEntry } from '@common/domain'
-import { addDays, dateOfDayKey, weekStartOf } from '@common/week'
+import { MAX_ENTRY_DURATION_MS, type AgentRuntimeDay, type TimeEntry } from '@common/domain'
+import { addDays, dateOfDayKey, isWeekday, weekStartOf } from '@common/week'
 import { formatDuration } from '@renderer/features/sessions'
 
-const MINUTES_IN_A_DAY = 24 * 60
+/** The minutes a duration names, whatever they add up to, or null when the input is none. */
+function minutesOf(input: string): number | null {
+  const colon = /^(\d+):([0-5]?\d)$/.exec(input)
+  if (colon) return Number(colon[1]) * 60 + Number(colon[2])
+  const decimal = /^(\d+)[.,](\d+)\s*h$/.exec(input)
+  if (decimal) return Math.round(Number(`${decimal[1]}.${decimal[2]}`) * 60)
+  const parts = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*(?:m|min)?)?$/.exec(input)
+  if (!parts || (parts[1] === undefined && parts[2] === undefined)) return null
+  return Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0)
+}
 
 /**
  * Parse a user-typed duration into milliseconds, or null when the input is not a duration.
- * Accepted forms: `1h 30m`, `1h30m`, `2h`, `90m`, `90min`, `90` (bare minutes), and `1:30` (h:mm).
+ * Accepted forms: `1h 30m`, `1h30m`, `2h`, `1,5h`, `1.5h`, `90m`, `90min`, `90` (bare minutes), and
+ * `1:30` (h:mm). Decimal hours are rounded to the minute.
  * Zero is not a duration: a card that took no time is a card to delete, not to log. Neither is
  * more than a day has: that is a slip of the keyboard or a pasted number.
  */
 export function parseDuration(raw: string): number | null {
-  const input = raw.trim().toLowerCase()
-  if (!input) return null
-
-  const colon = /^(\d+):([0-5]?\d)$/.exec(input)
-  const minutes = colon
-    ? Number(colon[1]) * 60 + Number(colon[2])
-    : (() => {
-        const parts = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*(?:m|min)?)?$/.exec(input)
-        if (!parts || (parts[1] === undefined && parts[2] === undefined)) return null
-        return Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0)
-      })()
-  if (minutes === null || minutes === 0 || minutes > MINUTES_IN_A_DAY) return null
-  return minutes * 60_000
+  const durationMs = (minutesOf(raw.trim().toLowerCase()) ?? 0) * 60_000
+  return durationMs === 0 || durationMs > MAX_ENTRY_DURATION_MS ? null : durationMs
 }
 
 /**
@@ -92,6 +91,13 @@ export function formatShortDay(dayKey: string): string {
   return `${dayName(dayKey).slice(0, 3)} ${formatDayDate(dayKey)}`
 }
 
+/** The next or previous day the board has a column for: Friday and Monday are neighbours. */
+export function weekdayBeside(dayKey: string, step: 1 | -1): string {
+  let day = addDays(dayKey, step)
+  while (!isWeekday(day)) day = addDays(day, step)
+  return day
+}
+
 /**
  * The day a new entry goes to when nobody picked one: today while its week is shown, weekend days
  * included, because a worklog must not invent dates. Another week has no today, so it offers the
@@ -115,8 +121,7 @@ export function defaultEntryDay(weekStart: string, today: string): string {
 export function loggedEntryNotice(
   entry: Pick<TimeEntry, 'day' | 'durationMs' | 'issueKey'>
 ): string | null {
-  const weekday = dateOfDayKey(entry.day).getDay()
-  if (weekday !== 0 && weekday !== 6) return null
+  if (isWeekday(entry.day)) return null
   const against = entry.issueKey === null ? '' : ` to ${entry.issueKey}`
   return `${formatTotal(entry.durationMs)} logged${against} on ${dayName(entry.day)} ${formatDayDate(entry.day)}. The weekday board does not show weekend days.`
 }

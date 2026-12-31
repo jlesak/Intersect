@@ -8,8 +8,8 @@ const HOURS = /^\d+\s*h$/i
 const MINUTES = /^\d+\s*(?:m|min)$/i
 const BARE_NUMBER = /^\d+$/
 
-// A unit typed apart from its number: `1 h`, `45 m`, `1h 30 min`.
-const SPACED_HOURS = /^(\d+)\s+(h)\b/i
+// A unit typed apart from its number: `1 h`, `1,5 h`, `45 m`, `1h 30 min`.
+const SPACED_HOURS = /^(\d+(?:[.,]\d+)?)\s+(h)\b/i
 const SPACED_MINUTES = /^((?:\d+h\s+)?\d+)\s+(min|m)\b/i
 
 /**

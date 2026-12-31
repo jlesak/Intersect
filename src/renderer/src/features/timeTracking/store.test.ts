@@ -19,7 +19,7 @@ const CURRENT_WEEK = weekStartOf(Date.now())
 const entry = (id: string, over: Partial<TimeEntry> = {}): TimeEntry => ({
   id,
   source: 'auto',
-  sessionId: 's1', cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2,
+  sessionId: 's1', measuredDay: CURRENT_WEEK, cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2,
   day: CURRENT_WEEK,
   description: `Entry ${id}`,
   issueKey: null,
@@ -201,7 +201,7 @@ describe('mutations reload the shown week', () => {
   test('removeEntry deletes then reloads', async () => {
     const e = entry('m1', { source: 'manual' })
     useTimeTrackingStore.setState({ status: 'ready', entries: [e] })
-    mocked.deleteEntry.mockResolvedValue(undefined)
+    mocked.deleteEntry.mockResolvedValue('undo-1')
     mocked.getWeek.mockResolvedValue([])
     await useTimeTrackingStore.getState().removeEntry(e)
     expect(mocked.deleteEntry).toHaveBeenCalledWith({ source: 'manual', id: 'm1' })
@@ -278,7 +278,8 @@ describe('the card an action produced', () => {
 
   test('deleting the second last member moves to the one the group leaves behind', async () => {
     const group = { ...entry('g'), source: 'group' as const, members: [entry('a'), entry('b')] }
-    await state().removeMember(group as Extract<TimeEntry, { source: 'group' }>, group.members[0])
+    await state().removeMember(group as Extract<TimeEntry, { source: 'group' }>,
+      group.members[0] as never)
     expect(mocked.deleteEntry).toHaveBeenCalledOnce()
     expect(state().fresh).toEqual({ id: 'b', focus: 'card' })
   })
@@ -294,6 +295,105 @@ describe('the card an action produced', () => {
     useTimeTrackingStore.setState({ fresh: { id: 'a', focus: 'card' } })
     await state().nextWeek()
     expect(state().fresh).toBeNull()
+  })
+})
+
+describe('undoing a delete', () => {
+  const state = () => useTimeTrackingStore.getState()
+  const remove = (id: string, token: string) => {
+    mocked.deleteEntry.mockResolvedValueOnce(token)
+    return state().removeEntry(entry(id, { source: 'manual' }))
+  }
+
+  beforeEach(() => {
+    useTimeTrackingStore.setState({ status: 'ready', deletes: [], deletedNote: null, fresh: null })
+    mocked.getWeek.mockResolvedValue([])
+  })
+
+  test('brings the last delete back and moves to its card', async () => {
+    await remove('a', 'undo-a')
+    expect(state().deletedNote).toBe('undo-a')
+    mocked.undoDelete.mockResolvedValue({ id: 'a', day: CURRENT_WEEK })
+    await state().undoDelete()
+    expect(mocked.undoDelete.mock.calls).toEqual([['undo-a']])
+    expect(state()).toMatchObject({ deletes: [], deletedNote: null, fresh: { id: 'a', focus: 'card' } })
+  })
+
+  test('goes back through several deletes, the last one first, and then does nothing', async () => {
+    await remove('a', 'undo-a')
+    await remove('b', 'undo-b')
+    mocked.undoDelete.mockResolvedValue({ id: 'x', day: CURRENT_WEEK })
+    for (let i = 0; i < 3; i++) await state().undoDelete()
+    expect(mocked.undoDelete.mock.calls).toEqual([['undo-b'], ['undo-a']])
+  })
+
+  test('waits for a delete that is still on its way', async () => {
+    let answer!: (token: string) => void
+    mocked.deleteEntry.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const deleting = state().removeEntry(entry('a', { source: 'manual' }))
+    mocked.undoDelete.mockResolvedValue({ id: 'a', day: CURRENT_WEEK })
+    const undoing = state().undoDelete()
+    expect(mocked.undoDelete).not.toHaveBeenCalled()
+    answer('undo-a')
+    await Promise.all([deleting, undoing])
+    expect(mocked.undoDelete).toHaveBeenCalledWith('undo-a')
+  })
+
+  test('a card deleted in another week is shown in its own week', async () => {
+    await remove('a', 'undo-a')
+    await state().nextWeek()
+    mocked.undoDelete.mockResolvedValue({ id: 'a', day: addDays(CURRENT_WEEK, 2) })
+    await state().undoDelete()
+    expect(state()).toMatchObject({ weekStart: CURRENT_WEEK, fresh: { id: 'a', focus: 'card' } })
+  })
+
+  test('a delete that failed leaves nothing to undo, and a failed undo is reported', async () => {
+    mocked.deleteEntry.mockRejectedValueOnce(new Error('locked'))
+    await state().removeEntry(entry('a', { source: 'manual' }))
+    expect(state()).toMatchObject({ deletes: [], deletedNote: null })
+    await remove('b', 'undo-b')
+    mocked.undoDelete.mockRejectedValue(new Error('This delete can no longer be undone'))
+    await state().undoDelete()
+    expect(toastMocks.reportError).toHaveBeenLastCalledWith('Could not undo the delete', expect.any(Error))
+    expect(state().fresh).toBeNull()
+  })
+
+  test('a deleted group member can be undone as well', async () => {
+    const members = ['a', 'b', 'c'].map((id) => entry(id, { source: 'manual' }))
+    const group = entry('g', { source: 'group', members } as Partial<TimeEntry>)
+    mocked.deleteEntry.mockResolvedValue('undo-a')
+    await state().removeMember(group as Extract<TimeEntry, { source: 'group' }>, members[0] as never)
+    expect(state().deletes).toEqual(['undo-a'])
+  })
+})
+
+describe('moving an entry', () => {
+  const state = () => useTimeTrackingStore.getState()
+  beforeEach(() => {
+    useTimeTrackingStore.setState({ status: 'ready', fresh: null })
+    mocked.getWeek.mockResolvedValue([])
+  })
+
+  test('names the card by its measured day and follows it with the keyboard', async () => {
+    const measuredDay = addDays(CURRENT_WEEK, 1)
+    const target = addDays(CURRENT_WEEK, 3)
+    const moved = entry('s1:x', { day: addDays(CURRENT_WEEK, 2), measuredDay } as Partial<TimeEntry>)
+    await state().moveEntry(moved, target)
+    expect(mocked.moveEntry).toHaveBeenCalledWith(
+      { source: 'auto', sessionId: 's1', day: measuredDay }, target)
+    expect(state()).toMatchObject({ weekStart: CURRENT_WEEK, fresh: { id: 's1:x', focus: 'card' } })
+  })
+
+  test('the board follows a card into another week', async () => {
+    await state().moveEntry(entry('a', { source: 'manual' }), addDays(CURRENT_WEEK, 7))
+    expect(state()).toMatchObject({ weekStart: addDays(CURRENT_WEEK, 7), fresh: { id: 'a' } })
+  })
+
+  test('a move that failed leaves the board where it is', async () => {
+    mocked.moveEntry.mockRejectedValueOnce(new Error('locked'))
+    await state().moveEntry(entry('a', { source: 'manual' }), addDays(CURRENT_WEEK, 7))
+    expect(state()).toMatchObject({ weekStart: CURRENT_WEEK, fresh: null })
+    expect(toastMocks.reportError).toHaveBeenCalledWith('Could not move the entry', expect.any(Error))
   })
 })
 

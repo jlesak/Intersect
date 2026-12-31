@@ -175,7 +175,7 @@ const api: IpcApi = {
     get: (day) => ipcRenderer.invoke(Channel.meetingsGet, day),
     open: (day) => ipcRenderer.invoke(Channel.meetingsOpen, day),
     refresh: (day) => ipcRenderer.invoke(Channel.meetingsRefresh, day),
-    listProposals: (day) => ipcRenderer.invoke(Channel.meetingsListProposals, day),
+    listProposals: (weekStart) => ipcRenderer.invoke(Channel.meetingsListProposals, weekStart),
     accept: (source, externalId) => ipcRenderer.invoke(Channel.meetingsAccept, source, externalId),
     acceptAll: (day) => ipcRenderer.invoke(Channel.meetingsAcceptAll, day),
     decline: (source, externalId) => ipcRenderer.invoke(Channel.meetingsDecline, source, externalId)
@@ -192,6 +192,8 @@ const api: IpcApi = {
     updateEntry: (ref, update) =>
       ipcRenderer.invoke(Channel.timeTrackingUpdateEntry, ref, update),
     deleteEntry: (ref) => ipcRenderer.invoke(Channel.timeTrackingDeleteEntry, ref),
+    undoDelete: (token) => ipcRenderer.invoke(Channel.timeTrackingUndoDelete, token),
+    moveEntry: (ref, day) => ipcRenderer.invoke(Channel.timeTrackingMoveEntry, ref, day),
     groupEntries: (refs) => ipcRenderer.invoke(Channel.timeTrackingGroupEntries, refs),
     groupDayByIssue: (day) => ipcRenderer.invoke(Channel.timeTrackingGroupDayByIssue, day),
     updateGroup: (id, update) => ipcRenderer.invoke(Channel.timeTrackingUpdateGroup, id, update),

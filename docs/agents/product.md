@@ -57,6 +57,22 @@ system status.
   metadata stays stored for the later Haiku summary; cards outlive missing transcripts and edits.
 - Legacy edits and deletions belong wholly to the session's last evidenced day. Unresolved edits
   remain stored until a readable transcript supplies that day; no date is invented from edit time.
+- An auto card's issue key comes from the last branch with a key on that day, otherwise from the
+  last one before it. It follows the branch until the owner edits the key itself; a cleared key
+  stays cleared.
+- A deleted card comes back exactly as it was, group included, with Cmd+Z on the board or the Undo
+  of the "Deleted" note. Undo lives in memory: 50 deletes, the last one first, until the app quits.
+- A card or a whole group can be shown on another weekday (Option+Left and Option+Right, or the
+  card's menu). The measured day stays stored beside it, so the session keeps measuring correctly.
+- A group with no key of its own counts under the issue and the project of each member, in the
+  by-issue and by-project lists and in both exports; a typed group time is split in proportion to
+  the measured times.
+- One entry holds at most 24 hours, checked in the core; the CLI keeps 12. A stopped timer is never
+  refused. A time can be typed as `1h 30m` or as decimal hours, `1,5h` or `1.5h`.
+- Meetings of today and of the last five weekdays are fetched in the background, one automatic
+  attempt per day and run of the app. They stay suggestions until the owner accepts them, and an
+  answer is final. Refresh on the board fetches today's again.
+- The sidebar timer is hidden while Time Tracking is open: the module has the same one.
 - Jira worklog upload requires the owner's click and confirmation of a preview. It manages only
   worklogs created by Intersect, with no CLI upload or automatic sending. Upload is a separate
   feature (#178), not part of daily snapshot storage (#174).

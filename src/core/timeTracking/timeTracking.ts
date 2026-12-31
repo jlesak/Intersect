@@ -1,21 +1,27 @@
-import type {
-  NewManualTimeEntry,
-  RunningTimer,
-  TimeEntry,
-  TimeEntryRef,
-  TimeEntryUpdate
+import {
+  MAX_ENTRY_DURATION_MS,
+  type NewManualTimeEntry,
+  type RestoredEntry,
+  type RunningTimer,
+  type SingleEntryRef,
+  type TimeEntry,
+  type TimeEntryRef,
+  type TimeEntryUpdate
 } from '@common/domain'
-import { dayKeyOf, weekdayKeys } from '@common/week'
+import { dayKeyOf, isWeekday, weekdayKeys } from '@common/week'
 import type {
   ManualTimeEntryRepo,
   RunningTimerRepo,
-  TimeOverrideRepo
+  TimeOverride,
+  TimeOverrideRepo,
+  TimeOverrideValue
 } from '../db/timeTrackingRepo'
 import type { TimeTrackingSettings } from '@common/domain'
 import type { TimeSessionDay, TimeSessionDayRepo } from '../db/timeSessionDayRepo'
 import type { SessionSnapshots } from './sessionSnapshots'
 import { insideAppData } from './exclusions'
 import { issueKeyFromBranch } from './issueKey'
+import { createDeleteUndo } from './deleteUndo'
 import type { GroupMember, TimeEntryGroupRepo } from '../db/timeEntryGroupRepo'
 
 export interface TimeTrackingDeps {
@@ -50,7 +56,15 @@ export interface TimeTrackingService {
   addManual(input: NewManualTimeEntry): TimeEntry
   /** Change only the given fields. An auto card keeps deriving every field that was never given. */
   updateEntry(ref: TimeEntryRef, update: Partial<TimeEntryUpdate>): Promise<TimeEntry>
-  deleteEntry(ref: TimeEntryRef): Promise<void>
+  /** Delete a card and answer with the token {@link TimeTrackingService.undoDelete} takes. */
+  deleteEntry(ref: SingleEntryRef): Promise<string>
+  /** Bring a deleted card back exactly as it was, into its group too while that still fits. */
+  undoDelete(token: string): Promise<RestoredEntry>
+  /**
+   * Show a card on another weekday. A group takes its members along. An automatic card keeps the
+   * day it was measured on, so later activity still lands on it.
+   */
+  moveEntry(ref: TimeEntryRef, day: string): Promise<void>
   updateEntryPrepared(ref: TimeEntryRef, update: Partial<TimeEntryUpdate>): void
   deleteEntryPrepared(ref: TimeEntryRef): void
   groupEntries(refs: TimeEntryRef[]): string
@@ -82,6 +96,21 @@ function assertDuration(durationMs: number): void {
   if (!Number.isInteger(durationMs) || durationMs <= 0) {
     throw new Error('The logged time must be a positive duration')
   }
+  if (durationMs > MAX_ENTRY_DURATION_MS) {
+    throw new Error('One entry can hold at most 24 hours')
+  }
+}
+
+/** A card must land on a day the board shows, or the move would hide it. */
+function assertWeekday(day: string): void {
+  if (!validDay(day)) throw new Error(`Not a day: ${day}`)
+  if (!isWeekday(day)) throw new Error('The board shows weekdays only')
+}
+
+/** The stored form of a card nobody changed: every field is derived. */
+const UNCHANGED: TimeOverrideValue = {
+  description: null, issueKey: null, issueKeyEdited: false, durationMs: null, shownDay: null,
+  deleted: false
 }
 
 /**
@@ -99,16 +128,52 @@ function timedDescription(description: string, issueKey: string | null): string 
 
 export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService {
   const key = (sessionId: string, day: string) => `${sessionId}:${day}`
-  const toEntry = async (row: TimeSessionDay): Promise<TimeEntry> => {
-    const override = deps.overrides.get(row.sessionId, row.day)
-    const resumable = await deps.isResumable(row.sessionId)
-    return { id: key(row.sessionId, row.day), source: 'auto', day: row.day,
-      sessionId: row.sessionId, cwd: row.cwd, resumable,
+  const overrideOf = (row: TimeSessionDay): TimeOverride | undefined =>
+    deps.overrides.get(row.sessionId, row.day)
+  const shownDayOf = (row: TimeSessionDay): string => overrideOf(row)?.shownDay ?? row.day
+
+  /** The card of one measured day: what the user edited, and the derived value for the rest. */
+  function cardOf(row: TimeSessionDay, resumable: boolean): TimeEntry {
+    const override = overrideOf(row)
+    return { id: key(row.sessionId, row.day), source: 'auto', day: override?.shownDay ?? row.day,
+      sessionId: row.sessionId, measuredDay: row.day, cwd: row.cwd, resumable,
       isWork: row.isWork, workConfirmed: row.workConfirmed,
       firstTimestamp: row.firstTimestamp, lastTimestamp: row.lastTimestamp,
       description: override?.description ?? row.summary ?? row.autoDescription,
-      issueKey: override ? override.issueKey : issueKeyFromBranch(row.gitBranch),
+      issueKey: override?.issueKeyEdited ? override.issueKey : issueKeyFromBranch(row.gitBranch),
       durationMs: override?.durationMs ?? row.activeDurationMs }
+  }
+
+  const toEntry = async (row: TimeSessionDay): Promise<TimeEntry> =>
+    cardOf(row, await deps.isResumable(row.sessionId))
+
+  /** Whether a measured day has a card at all: enough activity, not deleted and not excluded. */
+  function hasCard(row: TimeSessionDay): boolean {
+    const prefixes = deps.settings().excludedPathPrefixes
+    return row.activeDurationMs >= 300_000 && !overrideOf(row)?.deleted &&
+      !insideAppData(row.cwd, deps.userDataDir) && !prefixes.some(prefix => row.cwd.startsWith(prefix))
+  }
+
+  /** The measured days whose card is shown on the given days, moved ones included. */
+  function rowsShownOn(days: string[]): TimeSessionDay[] {
+    const stayed = deps.snapshots.listByDays(days).filter(row => days.includes(shownDayOf(row)))
+    const movedHere = deps.overrides.listShownOn(days).filter(moved => !days.includes(moved.day))
+      .map(moved => deps.snapshots.get(moved.sessionId, moved.day))
+      .filter(row => row !== undefined)
+    return [...stayed, ...movedHere].filter(hasCard)
+  }
+
+  function mustGetRow(sessionId: string, day: string): TimeSessionDay {
+    const row = deps.snapshots.get(sessionId, day)
+    if (!row) throw new Error(`Unknown session day: ${sessionId}:${day}`)
+    return row
+  }
+
+  /** The day a card is shown on now. */
+  function dayOf(ref: TimeEntryRef): string {
+    if (ref.source === 'group') return deps.groups!.get(ref.id)!.day
+    if (ref.source === 'manual') return deps.manual.get(ref.id).day
+    return shownDayOf(mustGetRow(ref.sessionId, ref.day))
   }
 
   function validateRef(ref: TimeEntryRef): void {
@@ -122,12 +187,8 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
 
   async function getDays(days: string[]): Promise<TimeEntry[]> {
     await deps.scanner.ready()
-    const prefixes = deps.settings().excludedPathPrefixes
-    const rows = deps.snapshots.listByDays(days).filter(row =>
-      row.activeDurationMs >= 300_000 && !deps.overrides.get(row.sessionId, row.day)?.deleted &&
-      !insideAppData(row.cwd, deps.userDataDir) && !prefixes.some(prefix => row.cwd.startsWith(prefix)))
-    rows.sort((a, b) => a.day.localeCompare(b.day) || a.lastTimestamp - b.lastTimestamp ||
-      a.sessionId.localeCompare(b.sessionId))
+    const rows = rowsShownOn(days)
+    rows.sort((a, b) => a.lastTimestamp - b.lastTimestamp || a.sessionId.localeCompare(b.sessionId))
     const singles = [...await Promise.all(rows.map(toEntry)), ...deps.manual.listByDays(days)]
       .sort((a, b) => a.day.localeCompare(b.day))
     if (!deps.groups) return singles
@@ -181,22 +242,39 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
     if (deps.groups?.hasMember(memberRef(ref))) throw new Error('A card is already grouped')
     if (ref.source === 'manual') return deps.manual.get(ref.id)
     const row = deps.snapshots.get(ref.sessionId, ref.day)
-    const prefixes = deps.settings().excludedPathPrefixes
-    if (!row || row.activeDurationMs < 300_000 ||
-      deps.overrides.get(ref.sessionId, ref.day)?.deleted ||
-      insideAppData(row.cwd, deps.userDataDir) ||
-      prefixes.some(prefix => row.cwd.startsWith(prefix))) {
-      return undefined
-    }
-    const override = deps.overrides.get(ref.sessionId, ref.day)
-    return { id: key(ref.sessionId, ref.day), source: 'auto', day: ref.day,
-      sessionId: ref.sessionId, cwd: row.cwd, resumable: false,
-      isWork: row.isWork, workConfirmed: row.workConfirmed,
-      firstTimestamp: row.firstTimestamp, lastTimestamp: row.lastTimestamp,
-      description: override?.description ?? row.summary ?? row.autoDescription,
-      issueKey: override ? override.issueKey : issueKeyFromBranch(row.gitBranch),
-      durationMs: override?.durationMs ?? row.activeDurationMs }
+    return row && hasCard(row) ? cardOf(row, false) : undefined
   }
+
+  /** Put one card on a day. Nothing else of it changes, so it keeps following its source. */
+  function placeMember(member: GroupMember, day: string): void {
+    if (member.source === 'manual') { deps.manual.move(member.id, day); return }
+    const { sessionId, day: measuredDay } = autoRefOf(member.id)
+    mustGetRow(sessionId, measuredDay)
+    const existing = deps.overrides.get(sessionId, measuredDay) ?? UNCHANGED
+    deps.overrides.upsert(sessionId, measuredDay,
+      { ...existing, shownDay: day === measuredDay ? null : day })
+  }
+
+  /** The reference inside an automatic card's id, `<session>:<measured day>`. */
+  function autoRefOf(id: string): { sessionId: string; day: string } {
+    const split = id.lastIndexOf(':')
+    return { sessionId: id.slice(0, split), day: id.slice(split + 1) }
+  }
+
+  /** Whether a stored member still has a card on the day, free to join a group. */
+  function isFreeOn(member: GroupMember, day: string): boolean {
+    if (deps.groups?.hasMember(member)) return false
+    if (member.source === 'manual') {
+      return deps.manual.listByDays([day]).some(entry => entry.id === member.id)
+    }
+    const ref = autoRefOf(member.id)
+    const row = deps.snapshots.get(ref.sessionId, ref.day)
+    return row !== undefined && !overrideOf(row)?.deleted && shownDayOf(row) === day
+  }
+
+  const deletes = createDeleteUndo({
+    manual: deps.manual, overrides: deps.overrides, groups: deps.groups, memberRef, dayOf, isFreeOn
+  })
 
   return {
     getWeek,
@@ -220,8 +298,8 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
       if (!validDay(day)) throw new Error(`Not a day: ${day}`)
       return deps.atomically(() => {
         const refs: TimeEntryRef[] = [
-          ...deps.snapshots.listByDays([day]).map(row => ({ source: 'auto' as const,
-            sessionId: row.sessionId, day })),
+          ...rowsShownOn([day]).map(row => ({ source: 'auto' as const,
+            sessionId: row.sessionId, day: row.day })),
           ...deps.manual.listByDays([day]).map(entry => ({ source: 'manual' as const,
             id: entry.id }))
         ]
@@ -266,9 +344,7 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
       validateRef(ref)
       if (ref.source === 'auto') await deps.scanner.ready()
       this.updateEntryPrepared(ref, update)
-      const day = ref.source === 'auto' ? ref.day : ref.source === 'group'
-        ? deps.groups!.get(ref.id)!.day : deps.manual.get(ref.id).day
-      return (await getDays([day])).flatMap(entry => entry.source === 'group'
+      return (await getDays([dayOf(ref)])).flatMap(entry => entry.source === 'group'
         ? [entry, ...entry.members] : [entry]).find(entry => entry.id ===
           (ref.source === 'auto' ? key(ref.sessionId, ref.day) : ref.id))!
     },
@@ -288,26 +364,52 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
         })
         return
       }
-      const row = deps.snapshots.get(ref.sessionId, ref.day)
-      if (!row) throw new Error(`Unknown session day: ${ref.sessionId}:${ref.day}`)
-      const existing = deps.overrides.get(ref.sessionId, ref.day)
-      const shownDescription = existing?.description ?? row.summary ?? row.autoDescription
+      const row = mustGetRow(ref.sessionId, ref.day)
+      const existing = overrideOf(row) ?? UNCHANGED
+      const shownDescription = existing.description ?? row.summary ?? row.autoDescription
       const describes = update.description !== undefined && update.description !== shownDescription
-      const shownIssueKey = existing ? existing.issueKey : issueKeyFromBranch(row.gitBranch)
-      // A field the user did not edit stays null, so the card keeps following a later summary and
-      // later activity.
+      const keyEdit = update.issueKey === undefined ? {}
+        : { issueKey: update.issueKey, issueKeyEdited: true }
+      // A field the user did not edit stays unset, so the card keeps following a later summary,
+      // later activity and a later branch.
       deps.overrides.upsert(ref.sessionId, ref.day, {
-        description: describes ? update.description! : existing?.description ?? null,
-        issueKey: update.issueKey === undefined ? shownIssueKey : update.issueKey,
-        durationMs: update.durationMs ?? existing?.durationMs ?? null,
+        ...existing,
+        ...keyEdit,
+        description: describes ? update.description! : existing.description,
+        durationMs: update.durationMs ?? existing.durationMs,
         deleted: false
       })
     },
 
     async deleteEntry(ref) {
       validateRef(ref)
+      if ((ref as TimeEntryRef).source === 'group') throw new Error('Split a group instead')
       if (ref.source === 'auto') await deps.scanner.ready()
-      this.deleteEntryPrepared(ref)
+      return deletes.remember(ref, () => this.deleteEntryPrepared(ref))
+    },
+
+    async undoDelete(token) {
+      const restored = deps.atomically(() => deletes.restore(token))
+      deletes.forget(token)
+      return restored
+    },
+
+    async moveEntry(ref, day) {
+      validateRef(ref)
+      assertWeekday(day)
+      if (ref.source === 'auto') await deps.scanner.ready()
+      if (ref.source !== 'group') {
+        const member = memberRef(ref)
+        if (deps.groups?.hasMember(member)) throw new Error('Move the whole group')
+        placeMember(member, day)
+        return
+      }
+      const group = deps.groups?.get(ref.id)
+      if (!group) throw new Error(`Time entry group not found: ${ref.id}`)
+      deps.atomically(() => {
+        deps.groups!.move(ref.id, day)
+        for (const member of group.members) placeMember(member, day)
+      })
     },
 
     deleteEntryPrepared(ref) {
@@ -317,15 +419,12 @@ export function createTimeTracking(deps: TimeTrackingDeps): TimeTrackingService 
         deps.atomically(() => { deps.groups?.removeMember(memberRef(ref)); deps.manual.remove(ref.id) })
         return
       }
-      const row = deps.snapshots.get(ref.sessionId, ref.day)
-      if (!row) throw new Error(`Unknown session day: ${ref.sessionId}:${ref.day}`)
-      const existing = deps.overrides.get(ref.sessionId, ref.day)
+      const row = mustGetRow(ref.sessionId, ref.day)
+      const existing = overrideOf(row) ?? { ...UNCHANGED,
+        issueKey: issueKeyFromBranch(row.gitBranch), durationMs: row.activeDurationMs }
       deps.atomically(() => {
         deps.groups?.removeMember(memberRef(ref))
-        deps.overrides.upsert(ref.sessionId, ref.day, existing ? { ...existing, deleted: true } : {
-          description: null, issueKey: issueKeyFromBranch(row.gitBranch),
-          durationMs: row.activeDurationMs, deleted: true
-        })
+        deps.overrides.upsert(ref.sessionId, ref.day, { ...existing, deleted: true })
       })
     },
 

@@ -12,6 +12,7 @@ import { useAgentRuntimeStore } from '../agentRuntimeStore'
 import { useMeetingsStore } from '../meetingsStore'
 import { useTimeTrackingStore } from '../store'
 import { useToastStore } from '@renderer/shared/ui/toast'
+import { DeletedNote } from './DeletedNote'
 import { TimeTrackingView } from './TimeTrackingView'
 
 const mocked = vi.mocked(api)
@@ -67,8 +68,18 @@ beforeEach(() => {
     board = [...board, entry]
     return entry
   })
+  let deleted: TimeEntry[] = []
   mocked.deleteEntry.mockImplementation(async (ref) => {
-    board = board.filter((entry) => ref.source !== 'manual' || entry.id !== ref.id)
+    deleted = board.filter((entry) => ref.source === 'manual' && entry.id === ref.id)
+    board = board.filter((entry) => !deleted.includes(entry))
+    return 'undo-1'
+  })
+  mocked.undoDelete.mockImplementation(async () => {
+    board = [...deleted, ...board]
+    return { id: deleted[0].id, day: deleted[0].day }
+  })
+  mocked.moveEntry.mockImplementation(async (ref, day) => {
+    board = board.map((entry) => ref.source === 'manual' && entry.id === ref.id ? { ...entry, day } : entry)
   })
   vi.mocked(meetings.listProposals).mockResolvedValue([])
   vi.mocked(runtime.getWeek).mockResolvedValue([])
@@ -356,6 +367,78 @@ describe('moving between the line and the board', () => {
   })
 })
 
+describe('undo', () => {
+  const card = (id: string): HTMLElement => screen.getByRole('group', { name: `Entry ${id}` })
+  const undo = async (target: Element = document.activeElement ?? document.body): Promise<boolean> => {
+    let taken = false
+    await act(async () => { taken = !fireEvent.keyDown(target, { key: 'z', metaKey: true }) })
+    return taken
+  }
+  const removeWithKey = async (id: string): Promise<void> => {
+    card(id).focus()
+    await act(async () => { fireEvent.keyDown(card(id), { key: 'Backspace', metaKey: true }) })
+  }
+
+  beforeEach(() => useTimeTrackingStore.setState({ deletes: [], deletedNote: null }))
+
+  test('a delete says so, and its button brings the card back with the keyboard on it', async () => {
+    board = [manual('a'), manual('b')]
+    await open(MONDAY)
+    await removeWithKey('a')
+    expect(screen.getByRole('status').textContent).toBe('DeletedUndo')
+    await act(async () => { screen.getByRole('button', { name: 'Undo' }).click() })
+    expect(document.activeElement).toBe(card('a'))
+    expect(screen.getByRole('status').textContent).toBe('')
+  })
+
+  test('Cmd+Z on the board brings the card back, also after the note is gone', async () => {
+    board = [manual('a')]
+    await open(MONDAY)
+    await removeWithKey('a')
+    act(() => useTimeTrackingStore.getState().dismissDeletedNote())
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+    expect(await undo()).toBe(true)
+    expect(document.activeElement).toBe(card('a'))
+  })
+
+  test('Cmd+Z in a text field is the field’s own', async () => {
+    board = [manual('a')]
+    await open(MONDAY)
+    await removeWithKey('a')
+    line().focus()
+    expect(await undo()).toBe(false)
+    expect(mocked.undoDelete).not.toHaveBeenCalled()
+  })
+
+  test('the note leaves by itself, but not while it is being used', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(`${MONDAY}T12:00:00`))
+    try {
+      render(<DeletedNote />)
+      const note = (): HTMLElement | null => screen.queryByRole('button', { name: 'Undo' })
+      act(() => useTimeTrackingStore.setState({ deletedNote: 'undo-1' }))
+      act(() => { note()!.focus() })
+      act(() => { vi.advanceTimersByTime(60_000) })
+      expect(note()).not.toBeNull()
+      act(() => { note()!.blur() })
+      act(() => { vi.advanceTimersByTime(60_000) })
+      expect(note()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+test('Option+Right moves a card to the next day and the keyboard goes with it', async () => {
+  board = [manual('a')]
+  await open(MONDAY)
+  const card = (): HTMLElement => screen.getByRole('group', { name: 'Entry a' })
+  card().focus()
+  await act(async () => { fireEvent.keyDown(card(), { key: 'ArrowRight', altKey: true }) })
+  expect(column(TUESDAY).contains(card())).toBe(true)
+  expect(document.activeElement).toBe(card())
+})
+
 describe('the week on screen', () => {
   test('Today is offered only while another week is shown', async () => {
     await open(WEDNESDAY)
@@ -376,8 +459,8 @@ describe('the week on screen', () => {
 })
 
 describe('meeting suggestions', () => {
-  const proposal = (id: string): MeetingProposal => ({
-    source: 'microsoft365', externalId: id, day: WEDNESDAY, description: `Meeting ${id}`,
+  const proposal = (id: string, on = WEDNESDAY): MeetingProposal => ({
+    source: 'microsoft365', externalId: id, day: on, description: `Meeting ${id}`,
     startAt: 0, durationMs: 30 * 60_000, issueKey: null, projectId: null
   })
   let pending: MeetingProposal[] = []
@@ -388,6 +471,22 @@ describe('meeting suggestions', () => {
       pending = pending.filter((p) => p.externalId !== id)
       return null
     })
+  })
+
+  test('a past day offers its own suggestions, and Accept all stays inside the day', async () => {
+    pending = [proposal('a', MONDAY), proposal('b', MONDAY), proposal('c')]
+    await open(WEDNESDAY)
+    expect(meetings.listProposals).toHaveBeenLastCalledWith(MONDAY)
+    expect(within(column(MONDAY)).getAllByRole('button', { name: 'Accept' })).toHaveLength(2)
+    expect(within(column(WEDNESDAY)).getAllByRole('button', { name: 'Accept' })).toHaveLength(1)
+    await act(async () => within(column(MONDAY)).getByRole('button', { name: 'Accept all' }).click())
+    expect(vi.mocked(meetings.acceptAll).mock.calls).toEqual([[MONDAY]])
+  })
+
+  test('another week shows the suggestions of that week', async () => {
+    await open(WEDNESDAY)
+    await act(async () => screen.getByRole('button', { name: 'Previous week' }).click())
+    expect(meetings.listProposals).toHaveBeenLastCalledWith('2026-07-27')
   })
 
   test('answering one moves the keyboard to the next, so a row of them needs one key each', async () => {

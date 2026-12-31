@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import type { RunningTimer } from '@common/domain'
 import { IconPlay } from '@renderer/shared/ui/icons'
 import { useNow } from '@renderer/shared/ui/useNow'
-import { formatWorkLabel, parseWorkLabel, type WorkLabel } from '../captureInput'
+import { formatWorkLabel, parseWorkLabel } from '../captureInput'
 import { isSecondClick } from '../boardFocus'
 import { useTimeTrackingStore } from '../store'
 import { formatElapsed } from '../time'
@@ -19,9 +18,8 @@ import { IconStop } from './icons'
  * 09:00 and corrected at 09:40 both reach the logged entry, because the core reads the description
  * off the running row at the moment it stops.
  *
- * The `board` variant is the Time Tracking header's own: icons in place of words, and one label
- * line in the capture grammar, so `ABC-123 code review` sets the issue as well. Every other surface
- * keeps the default, where the issue key is shown beside the label and is not editable.
+ * The label is one line in the capture grammar on every surface, so `ABC-123 code review` sets the
+ * issue as well. The `board` variant is the Time Tracking header's own, with icons in place of words.
  */
 export function TimerControl({ variant = 'default', onLabelled }: {
   variant?: 'default' | 'board'
@@ -38,7 +36,7 @@ export function TimerControl({ variant = 'default', onLabelled }: {
   const inFlight = useRef(false)
   // The label being typed. Local, so a keystroke is not a round trip to main; the store stays the
   // authority and re-seeds the draft whenever main's copy of it changes.
-  const saved = timer ? shownLabel(timer, onBoard) : ''
+  const saved = timer ? formatWorkLabel(timer) : ''
   const [label, setLabel] = useState(saved)
   const labelField = useRef<HTMLInputElement>(null)
   // A ref (not state) so the Escape keydown is already visible to the blur it triggers.
@@ -94,17 +92,14 @@ export function TimerControl({ variant = 'default', onLabelled }: {
     if (discarding.current) {
       discarding.current = false
       const current = useTimeTrackingStore.getState().timer
-      setLabel(current ? shownLabel(current, onBoard) : '')
+      setLabel(current ? formatWorkLabel(current) : '')
       return
     }
     const running = useTimeTrackingStore.getState().timer
     // A timer stopped from another surface has nothing to save.
     if (!running) return
-    const next: WorkLabel = onBoard
-      ? parseWorkLabel(label)
-      : { description: label.trim(), issueKey: running.issueKey }
-    // Untouched text is not an edit. A label typed on the Dashboard is all description, though, so
-    // the issue key the board shows at its head is still to be saved as one.
+    const next = parseWorkLabel(label)
+    // Untouched text is not an edit.
     const unchanged = next.description === running.description && next.issueKey === running.issueKey
     if (unchanged) return
     await useTimeTrackingStore.getState().updateTimer(next.description, next.issueKey)
@@ -179,13 +174,12 @@ export function TimerControl({ variant = 'default', onLabelled }: {
         ref={labelField}
         className="ix-input ix-timer__label"
         value={label}
-        placeholder={onBoard ? 'ABC-123 code review' : 'Label (e.g. Code review)'}
+        placeholder="ABC-123 code review"
         aria-label="What the timer is tracking"
         onChange={(e) => setLabel(e.target.value)}
         onKeyDown={keyDown}
         onBlur={() => void commitLabel()}
       />
-      {!onBoard && timer.issueKey && <span className="ix-timer__what">{timer.issueKey}</span>}
       {onBoard ? (
         <button
           type="button"
@@ -209,9 +203,4 @@ export function TimerControl({ variant = 'default', onLabelled }: {
       )}
     </div>
   )
-}
-
-/** A timer's label as its field shows it: the board's line opens with the issue key. */
-function shownLabel(timer: RunningTimer, onBoard: boolean): string {
-  return onBoard ? formatWorkLabel(timer) : timer.description
 }

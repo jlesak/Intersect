@@ -61,6 +61,17 @@ describe('time entry groups integration', () => {
     ]))
   })
 
+  test('the summed time may pass 24 hours, a typed time may not', async () => {
+    const t = setup()
+    const long = 20 * 60 * 60_000
+    const ids = ['A', 'B'].map(name => t.service.addManual(
+      { day: DAY, description: name, issueKey: null, durationMs: long }).id)
+    const id = t.service.groupEntries(ids.map(id => ({ source: 'manual', id })))
+    t.service.updateGroup(id, { description: 'Together' })
+    expect((await t.service.getWeek(DAY))[0]).toMatchObject({ durationMs: 2 * long })
+    expect(() => t.service.updateGroup(id, { durationMs: 24 * 60 * 60_000 + 1 })).toThrow(/24 hours/)
+  })
+
   test('rejects a card that already belongs to another group', () => {
     const t = setup()
     const a = t.add('A', null)

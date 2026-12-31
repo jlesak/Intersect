@@ -107,6 +107,8 @@ describe('timeOverrideRepo', () => {
       description: 'Edited label',
       issueKey: 'PROJ-611',
       durationMs: 90 * 60_000,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: false
     })
     expect(repo.get('sess-1', '2026-07-06')).toEqual({
@@ -115,12 +117,15 @@ describe('timeOverrideRepo', () => {
       description: 'Edited label',
       issueKey: 'PROJ-611',
       durationMs: 90 * 60_000,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: false
     })
   })
 
   test('a never-edited description round-trips as null', () => {
-    repo.upsert('sess-1', '2026-07-06', { description: null, issueKey: null, durationMs: 1000, deleted: false })
+    repo.upsert('sess-1', '2026-07-06', { description: null, issueKey: null, durationMs: 1000,
+      issueKeyEdited: true, shownDay: null, deleted: false })
     expect(repo.get('sess-1', '2026-07-06')?.description).toBeNull()
   })
 
@@ -129,15 +134,20 @@ describe('timeOverrideRepo', () => {
       description: 'first',
       issueKey: 'PROJ-611',
       durationMs: 1000,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: false
     })
-    repo.upsert('sess-1', '2026-07-06', { description: null, issueKey: null, durationMs: 2000, deleted: false })
+    repo.upsert('sess-1', '2026-07-06', { description: null, issueKey: null, durationMs: 2000,
+      issueKeyEdited: true, shownDay: null, deleted: false })
     expect(repo.get('sess-1', '2026-07-06')).toEqual({
       sessionId: 'sess-1',
       day: '2026-07-06',
       description: null,
       issueKey: null,
       durationMs: 2000,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: false
     })
   })
@@ -147,6 +157,8 @@ describe('timeOverrideRepo', () => {
       description: 'kept',
       issueKey: 'PROJ-611',
       durationMs: 1000,
+      issueKeyEdited: true,
+      shownDay: null,
       deleted: true
     })
     const o = repo.get('sess-1', '2026-07-06')
@@ -154,19 +166,53 @@ describe('timeOverrideRepo', () => {
     expect(o?.issueKey).toBe('PROJ-611')
   })
 
+  test('an unedited issue key and a moved day round-trip', () => {
+    const moved = { description: null, issueKey: null, issueKeyEdited: false, durationMs: null,
+      shownDay: '2026-07-08', deleted: false }
+    repo.upsert('sess-1', '2026-07-06', moved)
+    expect(repo.get('sess-1', '2026-07-06')).toEqual(
+      { sessionId: 'sess-1', day: '2026-07-06', ...moved })
+    repo.upsert('sess-1', '2026-07-06', { ...moved, shownDay: null })
+    expect(repo.get('sess-1', '2026-07-06')?.shownDay).toBeNull()
+  })
+
+  test('listShownOn finds the overrides moved to the given days only', () => {
+    const value = { description: null, issueKey: null, issueKeyEdited: false, durationMs: null,
+      deleted: false }
+    repo.upsert('sess-1', '2026-07-06', { ...value, shownDay: '2026-07-08' })
+    repo.upsert('sess-1', '2026-07-07', { ...value, shownDay: '2026-07-09' })
+    repo.upsert('sess-2', '2026-07-06', { ...value, shownDay: null })
+    expect(repo.listShownOn(['2026-07-08', '2026-07-06']).map((o) => [o.sessionId, o.day]))
+      .toEqual([['sess-1', '2026-07-06']])
+    expect(repo.listShownOn([])).toEqual([])
+  })
+
+  test('remove deletes one override and leaves the other day alone', () => {
+    const value = { description: 'x', issueKey: null, issueKeyEdited: false, durationMs: null,
+      shownDay: null, deleted: false }
+    repo.upsert('sess-1', '2026-07-06', value)
+    repo.upsert('sess-1', '2026-07-07', value)
+    repo.remove('sess-1', '2026-07-06')
+    expect(repo.listAll().map((o) => o.day)).toEqual(['2026-07-07'])
+  })
+
   test('get of an unknown session is undefined', () => {
     expect(repo.get('nope', '2026-07-06')).toBeUndefined()
   })
 
   test('listAll returns every override', () => {
-    repo.upsert('sess-1', '2026-07-06', { description: null, issueKey: null, durationMs: 1, deleted: false })
-    repo.upsert('sess-2', '2026-07-06', { description: null, issueKey: 'AB-1', durationMs: 2, deleted: true })
+    repo.upsert('sess-1', '2026-07-06', { description: null, issueKey: null, durationMs: 1,
+      issueKeyEdited: true, shownDay: null, deleted: false })
+    repo.upsert('sess-2', '2026-07-06', { description: null, issueKey: 'AB-1', durationMs: 2,
+      issueKeyEdited: true, shownDay: null, deleted: true })
     expect(repo.listAll().map((o) => o.sessionId).sort()).toEqual(['sess-1', 'sess-2'])
   })
 
   test('overrides are independent for two days of the same session', () => {
-    repo.upsert('sess-1', '2026-07-06', { description: 'Monday', issueKey: null, durationMs: 1, deleted: false })
-    repo.upsert('sess-1', '2026-07-07', { description: 'Tuesday', issueKey: 'AB-1', durationMs: 2, deleted: true })
+    repo.upsert('sess-1', '2026-07-06', { description: 'Monday', issueKey: null, durationMs: 1,
+      issueKeyEdited: true, shownDay: null, deleted: false })
+    repo.upsert('sess-1', '2026-07-07', { description: 'Tuesday', issueKey: 'AB-1', durationMs: 2,
+      issueKeyEdited: true, shownDay: null, deleted: true })
     expect(repo.get('sess-1', '2026-07-06')?.description).toBe('Monday')
     expect(repo.get('sess-1', '2026-07-07')?.deleted).toBe(true)
     expect(repo.listAll()).toHaveLength(2)

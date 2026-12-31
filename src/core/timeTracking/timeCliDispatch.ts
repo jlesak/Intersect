@@ -83,7 +83,7 @@ export function parseTimeRef(value: unknown): TimeEntryRef {
 }
 
 export function timeRef(entry: TimeEntry): string {
-  return entry.source === 'auto' ? `auto:${entry.sessionId}:${entry.day}` :
+  return entry.source === 'auto' ? `auto:${entry.sessionId}:${entry.measuredDay}` :
     `${entry.source}:${entry.id}`
 }
 
@@ -106,7 +106,12 @@ export interface TimeCliDispatchDeps {
 export function createTimeCliDispatcher(deps: TimeCliDispatchDeps) {
   const writes: number[] = []
   const dayFor = (ref: TimeEntryRef): string => {
-    if (ref.source === 'auto') return ref.day
+    if (ref.source === 'auto') {
+      const moved = deps.db.prepare(`SELECT shown_day AS day FROM time_entry_override
+        WHERE session_id = ? AND day = ?`).get(ref.sessionId, ref.day) as
+        { day: string | null } | undefined
+      return moved?.day ?? ref.day
+    }
     if (ref.source === 'group') {
       const group = deps.groups.get(ref.id)
       if (!group) return invalid('Unknown group.')

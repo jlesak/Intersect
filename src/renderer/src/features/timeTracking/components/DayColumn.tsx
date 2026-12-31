@@ -86,7 +86,7 @@ export function DayColumn({
       </header>
 
       <div className="ix-tt__day-body">
-        {isToday && proposals.length > 1 && (
+        {proposals.length > 1 && (
           <button
             type="button"
             className="ix-btn ix-btn--ghost ix-tt-proposal__all"
@@ -99,7 +99,7 @@ export function DayColumn({
             Accept all
           </button>
         )}
-        {isToday && proposals.map((proposal) => (
+        {proposals.map((proposal) => (
           <MeetingProposalCard key={`${proposal.source}:${proposal.externalId}`} proposal={proposal} />
         ))}
         {entries.map((entry) => (

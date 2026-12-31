@@ -43,12 +43,17 @@ describe('parseDuration', () => {
     ['1:5', 65],
     ['0:45', 45],
     ['2H', 120],
-    ['  1h  15m  ', 75]
+    ['  1h  15m  ', 75],
+    ['1,5h', 90],
+    ['1.5h', 90],
+    ['1,25 h', 75],
+    ['0.1H', 6],
+    ['7,33h', 440]
   ])('parses %s as %i minutes', (input, minutes) => {
     expect(parseDuration(input)).toBe(minutes * 60_000)
   })
 
-  test.each([['', null], ['   ', null], ['abc', null], ['h', null], ['1x', null], ['30m 1h', null], ['1:75', null], ['1.5h', null], ['-30m', null]])(
+  test.each([['', null], ['   ', null], ['abc', null], ['h', null], ['1x', null], ['30m 1h', null], ['1:75', null], ['1.5', null], ['1,5m', null], ['1,5h 10m', null], ['1.5.5h', null], [',5h', null], ['-30m', null]])(
     'rejects %j',
     (input) => {
       expect(parseDuration(input as string)).toBeNull()
@@ -58,10 +63,12 @@ describe('parseDuration', () => {
   test('a day holds at most 24 hours', () => {
     expect(parseDuration('24h')).toBe(24 * 60 * 60_000)
     expect(parseDuration('24h 1m')).toBeNull()
+    expect(parseDuration('24,0h')).toBe(24 * 60 * 60_000)
+    expect(parseDuration('24,5h')).toBeNull()
     expect(parseDuration('1766500000000')).toBeNull()
   })
 
-  test.each([['0'], ['0m'], ['0h'], ['0:00'], ['0h 0m']])(
+  test.each([['0'], ['0m'], ['0h'], ['0:00'], ['0h 0m'], ['0,0h'], ['0,001h']])(
     'rejects the zero duration %j - nothing was logged',
     (input) => {
       expect(parseDuration(input)).toBeNull()

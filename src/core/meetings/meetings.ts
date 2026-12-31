@@ -6,7 +6,8 @@ import type { MeetingProposals } from '../timeTracking/meetingProposals'
 
 const CACHE_KEY = 'meetings.today.cache'
 const FETCH_TIMEOUT_MS = 45_000
-const CACHED_DAYS = 2
+/** Today, the five weekdays before it, and a weekend the Dashboard was open on. */
+const CACHED_DAYS = 8
 const MAX_REMEMBERED_EVENTS = 2_000
 
 interface CachedDay {
@@ -61,6 +62,8 @@ export interface MeetingsDeps {
   routing(): MeetingRoutingSettings
   fetch(day: string, signal: AbortSignal): Promise<unknown>
   now(): number
+  /** A day was synced, so its suggestions may differ. */
+  changed(): void
   atomically<T>(fn: () => T): T
 }
 
@@ -191,6 +194,7 @@ export function createMeetings(deps: MeetingsDeps): MeetingsService {
           reconcileCached(deps.routing())
         })
         errors.delete(day)
+        deps.changed()
       } catch (error) {
         errors.set(day, error instanceof Error ? error.message : String(error))
       }

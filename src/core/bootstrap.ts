@@ -79,6 +79,7 @@ import { createSessionHandlers, sessionsWireRoutes } from './api/sessions.ipc'
 import { createTimeTrackingHandlers, timeTrackingWireRoutes } from './api/timeTracking.ipc'
 import { createMeetingsHandlers, meetingsWireRoutes } from './api/meetings.ipc'
 import { createMeetings } from './meetings/meetings'
+import { createMeetingSync } from './meetings/meetingSync'
 import { createCalendarFetcher } from './meetings/calendarFetcher'
 import { createMeetingProposals } from './timeTracking/meetingProposals'
 import { createAgentRuntimeHandlers, agentRuntimeWireRoutes } from './api/agentRuntime.ipc'
@@ -698,22 +699,25 @@ function composeCoreRuntime(deps: CoreRuntimeDeps, db: DatabaseSync): CoreRuntim
     claudePath: resolveClaudePath(env),
     reportServerPath: join(__dirname, 'meetingsReportServer.js'), execPath, cwd: userDataDir
   })
+  // An event has one id on every day it is seen, so each day of the fixture has ids of its own.
+  const syntheticMeetings = isE2e && env.INTERSECT_E2E_MEETINGS === '1'
   const meetings = createMeetings({
     state: appState, proposals: meetingProposals, routing: () => settings.getMeetingRouting(),
     now: () => Date.now(), atomically: fn => tx(db, fn),
+    changed: () => emitPush(Channel.timeTrackingChanged, undefined),
     fetch: async (day, signal) => {
-      if (process.env.INTERSECT_E2E === '1' && process.env.INTERSECT_E2E_MEETINGS === '1') {
+      if (syntheticMeetings) {
         const [year, month, date] = day.split('-').map(Number)
         return [
-          { id: 'synthetic-plan', subject: 'Synthetic planning meeting',
+          { id: `synthetic-plan-${day}`, subject: 'Synthetic planning meeting',
             start: new Date(year, month - 1, date, 9).toISOString(),
             end: new Date(year, month - 1, date, 9, 30).toISOString(),
             onlineMeeting: { joinUrl: 'https://teams.microsoft.com/l/meetup-join/synthetic' } },
-          { id: 'synthetic-review', subject: 'Synthetic review',
+          { id: `synthetic-review-${day}`, subject: 'Synthetic review',
             start: new Date(year, month - 1, date, 10).toISOString(),
             end: new Date(year, month - 1, date, 10, 45).toISOString(),
             onlineMeeting: { joinUrl: 'https://untrusted.example/join' } },
-          { id: 'synthetic-sync', subject: 'Synthetic sync',
+          { id: `synthetic-sync-${day}`, subject: 'Synthetic sync',
             start: new Date(year, month - 1, date, 11).toISOString(),
             end: new Date(year, month - 1, date, 11, 15).toISOString() }
         ]
@@ -722,6 +726,9 @@ function composeCoreRuntime(deps: CoreRuntimeDeps, db: DatabaseSync): CoreRuntim
       return calendarFetcher.fetch(day, signal)
     }
   })
+  const meetingSync = createMeetingSync({ meetings, now: () => Date.now() })
+  // An e2e run without the fixture has no calendar at all, so there is nothing to fetch.
+  if (!isE2e || syntheticMeetings) meetingSync.start()
   const meetingsHandlers = createMeetingsHandlers({
     meetings, proposals: meetingProposals,
     changed: () => emitPush(Channel.timeTrackingChanged, undefined)
@@ -1066,6 +1073,7 @@ function composeCoreRuntime(deps: CoreRuntimeDeps, db: DatabaseSync): CoreRuntim
     terminalStream.disposeAll()
     review.shutdown()
     hiddenJiraFetcher?.dispose()
+    meetingSync.dispose()
     calendarFetcher?.dispose()
     jiraLogin.dispose()
     oto.dispose()

@@ -1,4 +1,5 @@
 import type { TimeEntry } from '@common/domain'
+import { timesheetRows } from './groupShares'
 import { formatTotal, totalMs } from './time'
 
 /**
@@ -27,10 +28,11 @@ function oneLine(value: string): string {
 /**
  * The tab-separated block: a header line, the entries in the board's own day order, and a total on
  * the last line under the Duration column so it lands in the right place when pasted into a sheet.
+ * A group that mixes issues gives one row per issue, in both shapes.
  */
 export function weekAsText(entries: TimeEntry[]): string {
   const lines = [COLUMNS.join('\t')]
-  for (const e of entries) {
+  for (const e of timesheetRows(entries)) {
     lines.push(
       [e.day, e.issueKey ?? '', oneLine(e.description), formatTotal(e.durationMs)].join('\t')
     )
@@ -51,7 +53,7 @@ function csvField(value: string): string {
  */
 export function weekAsCsv(entries: TimeEntry[]): string {
   const rows = [COLUMNS.join(',')]
-  for (const e of entries) {
+  for (const e of timesheetRows(entries)) {
     rows.push(
       [e.day, e.issueKey ?? '', e.description, decimalHours(e.durationMs)].map(csvField).join(',')
     )

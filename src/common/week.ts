@@ -31,6 +31,12 @@ export function weekStartOf(ts: number): string {
   return dayKeyOf(new Date(d.getFullYear(), d.getMonth(), d.getDate() - sinceMonday, 12).getTime())
 }
 
+/** Whether the board has a column for the day. */
+export function isWeekday(dayKey: string): boolean {
+  const weekday = dateOfDayKey(dayKey).getDay()
+  return weekday !== 0 && weekday !== 6
+}
+
 /** The five weekday keys (Monday through Friday) of the week starting at the given Monday. */
 export function weekdayKeys(weekStart: string): string[] {
   return [0, 1, 2, 3, 4].map((i) => addDays(weekStart, i))

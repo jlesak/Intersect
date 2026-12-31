@@ -572,15 +572,22 @@ test('the work timer keeps running across a relaunch and logs an entry on stop',
     /^(0:0[2-9]|0:[1-5]\d|[1-9]\d*:\d\d(:\d\d)?)$/
   )
 
-  // The label is part of that durable state, not a draft the renderer was holding: it is on screen
-  // in both places the timer shows after a full restart.
+  // The label is part of that durable state, not a draft the renderer was holding.
   await expect(topbarLabel(second.win)).toHaveValue('PROJ-700 Code review')
-  await expect(shellTimer(second.win).locator('.ix-timer__label')).toHaveValue('Code review')
-  await expect(shellTimer(second.win).locator('.ix-timer__what')).toHaveText('PROJ-700')
 
-  // The shell chip is the whole point of a running timer being visible outside its own section:
-  // it counts alongside the topbar and offers the same Stop.
+  // The shell chip is the whole point of a running timer being visible outside its own section, and
+  // it stays out of the section that has the same timer in its header. Its line reads the issue key
+  // the same way, so the key can be changed from there as well.
+  await expect(shellTimer(second.win)).toHaveCount(0)
+  await openRailSection(second.win, 'Dashboard', '.ix-dash')
   await expect(shellTimer(second.win).locator('.ix-timer__action')).toHaveText('Stop')
+  const shellLabel = shellTimer(second.win).locator('.ix-timer__label')
+  await expect(shellLabel).toHaveValue('PROJ-700 Code review')
+  await shellLabel.fill('proj-701 Code review')
+  await shellLabel.press('Enter')
+  await openTimeTracking(second.win)
+  await expect(topbarLabel(second.win)).toHaveValue('PROJ-701 Code review')
+  await expect(shellTimer(second.win)).toHaveCount(0)
 
   await topbarTimer(second.win).click()
   await expect(topbarTimer(second.win)).toHaveAccessibleName('Start')
@@ -593,7 +600,7 @@ test('the work timer keeps running across a relaunch and logs an entry on stop',
     const today = dayColumn(second.win, dayKey(new Date()))
     await expect(today.locator('.ix-tt-card')).toHaveCount(1)
     await expect(today.locator('.ix-tt-card__title')).toHaveValue('Code review')
-    await expect(today.locator('.ix-tt-card__key')).toHaveValue('PROJ-700')
+    await expect(today.locator('.ix-tt-card__key')).toHaveValue('PROJ-701')
   }
 })
 
@@ -758,6 +765,116 @@ test('a day of entries is logged and corrected without the mouse', async () => {
   await win.keyboard.press('Meta+Backspace')
   await expect(dayColumn(win, MONDAY).locator('.ix-tt-card')).toHaveCount(1)
   await expect(cardAt(dayColumn(win, MONDAY), 0)).toBeFocused()
+})
+
+test('a deleted card comes back as it was, from its note and with Cmd+Z', async () => {
+  const { app, win } = await launchWithFixture(userDataDir(), buildProjectsFixture())
+  await pinSize(app, win, 940, 600)
+  await openTimeTracking(win)
+  const monday = dayColumn(win, MONDAY)
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(2)
+  const card = cardAt(monday, 0)
+  await card.locator('.ix-tt-card__title').fill('Lock owner, reviewed')
+  await card.locator('.ix-tt-card__title').press('Enter')
+  const boardBox = await win.locator('.ix-tt__board').boundingBox()
+
+  await card.hover()
+  await card.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(1)
+  const note = win.locator('.ix-tt-deleted__note')
+  await expect(note).toHaveText('DeletedUndo')
+  await expect(note).toBeInViewport({ ratio: 1 })
+  // The note floats, so no card jumps while the owner reads it.
+  expect(await win.locator('.ix-tt__board').boundingBox()).toEqual(boardBox)
+  await note.getByRole('button', { name: 'Undo' }).click()
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(2)
+  await expect(card.locator('.ix-tt-card__title')).toHaveValue('Lock owner, reviewed')
+  await expect(card.locator('.ix-tt-card__key')).toHaveValue('PROJ-611')
+  await expect(card.locator('.ix-tt-card__dur')).toHaveValue('1h 3m')
+  await expect(note).toHaveCount(0)
+
+  // Two deletes from the keyboard come back in turn, the last one first.
+  await card.focus()
+  await win.keyboard.press('Meta+Backspace')
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(1)
+  await win.keyboard.press('Meta+Backspace')
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(0)
+  await win.keyboard.press('Meta+z')
+  await expect(monday.locator('.ix-tt-card__title')).toHaveValue('Rail spacing pass')
+  await win.keyboard.press('Meta+z')
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(2)
+  await expect(monday.locator('.ix-tt__day-total')).toHaveText('1h 15m')
+  await expect(card).toBeFocused()
+})
+
+test('a card moves to another day, also over the weekend, and stays there', async () => {
+  const profileDir = userDataDir()
+  const projectsDir = buildProjectsFixture()
+  const first = await launchWithFixture(profileDir, projectsDir)
+  await openTimeTracking(first.win)
+  const { win } = first
+  const FRIDAY = weekdayThisWeek(4)
+  const NEXT_MONDAY = weekdayThisWeek(7)
+
+  // From the keyboard: past Friday comes Monday, and the board and the focus go along.
+  await logEntry(win, FRIDAY, '30m PROJ-900 Release notes')
+  await expect(dayColumn(win, FRIDAY).locator('.ix-tt-card')).toHaveCount(1)
+  await cardAt(dayColumn(win, FRIDAY), 0).focus()
+  await win.keyboard.press('Alt+ArrowRight')
+  const moved = cardAt(dayColumn(win, NEXT_MONDAY), 0)
+  await expect(moved.locator('.ix-tt-card__title')).toHaveValue('Release notes')
+  await expect(moved).toBeFocused()
+  await win.keyboard.press('Alt+ArrowLeft')
+  await expect(cardAt(dayColumn(win, FRIDAY), 0)).toBeFocused()
+
+  // From the actions of a measured card: it keeps its time and its key on the new day.
+  const monday = dayColumn(win, MONDAY)
+  const tuesday = dayColumn(win, TUESDAY)
+  await cardAt(monday, 1).hover()
+  await cardAt(monday, 1).getByRole('button', { name: 'More' }).click()
+  await win.getByRole('menuitem', { name: /^Move to Tue/ }).click()
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(1)
+  await expect(tuesday.locator('.ix-tt-card')).toHaveCount(2)
+  await expect(tuesday.locator('.ix-tt__day-total')).toHaveText('22m')
+  await first.app.close()
+
+  const second = await launchWithFixture(profileDir, projectsDir)
+  await openTimeTracking(second.win)
+  const stored = dayColumn(second.win, TUESDAY).locator('.ix-tt-card')
+  await expect(stored).toHaveCount(2)
+  const titles = await stored.locator('.ix-tt-card__title').evaluateAll((inputs) =>
+    inputs.map((input) => (input as HTMLInputElement).value).sort())
+  expect(titles).toEqual(['Board scaffolding', 'Rail spacing pass'])
+  await expect(dayColumn(second.win, MONDAY).locator('.ix-tt-card')).toHaveCount(1)
+})
+
+test('a group over two issues is reported under both, with a time typed as decimal hours', async () => {
+  const { app, win } = await launchWithFixture(userDataDir(), buildProjectsFixture())
+  await openTimeTracking(win)
+  const monday = dayColumn(win, MONDAY)
+  await cardAt(monday, 0).focus()
+  await win.keyboard.press('Space')
+  await win.keyboard.press('ArrowDown')
+  await win.keyboard.press('Space')
+  await win.keyboard.press('g')
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(1)
+  const time = monday.locator('.ix-tt-card__dur')
+  await time.fill('2,5h')
+  await time.press('Enter')
+  await expect(time).toHaveValue('2h 30m')
+
+  // 63 and 12 measured minutes share the 150 typed ones: 126 and 24.
+  const issues = win.locator('.ix-tt-issues').getByRole('listitem')
+  await expect(issues).toHaveText(['PROJ-6112h 6m', 'PROJ-65024m', 'No issue10m'])
+  const before = await app.evaluate(({ clipboard }) => clipboard.readText())
+  await win.locator('.ix-tt').getByRole('button', { name: 'Copy CSV' }).click()
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe([
+    'Date,Issue,Description,Duration',
+    `${MONDAY},PROJ-611,Lock owner on the card,2.10`,
+    `${MONDAY},PROJ-650,Rail spacing pass,0.40`,
+    `${TUESDAY},,Board scaffolding,0.17`
+  ].join('\n'))
+  await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), before)
 })
 
 test('a double click or a held key acts once, on the thing it was aimed at', async () => {

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Project, Workspace } from '@common/domain'
 import { useAttentionStore } from '@renderer/features/attention'
 import { useProjectsStore } from '@renderer/features/projects'
+import { useTimeTrackingStore } from '@renderer/features/timeTracking'
 import { useWorkspacesStore } from '@renderer/features/workspaces'
 import {
   __resetSidebarRegistryForTests,
@@ -111,6 +112,25 @@ describe('Sidebar', () => {
     useAttentionStore.setState({ status: {} })
     useShellStore.setState({ context: null, sidebarCollapsed: false })
     useSidebarLayoutStore.setState({ ...DEFAULT_SIDEBAR_LAYOUT })
+  })
+
+  test('a running timer is shown everywhere except in Time Tracking, which has its own', async () => {
+    stubBridge()
+    seedRail()
+    registerSidebarSection({ id: 'dashboard', order: -1, label: 'Dashboard', icon: Icon })
+    registerSidebarSection({ id: 'timeTracking', order: 12, label: 'Time Tracking', icon: Icon })
+    const timer = { startedAt: Date.now(), description: 'Work', issueKey: null }
+    useTimeTrackingStore.setState({ timer })
+    const shown = (): boolean => document.querySelector('.ix-sidebar__timer') !== null
+    try {
+      await act(async () => { render(<Sidebar />) })
+      act(() => useShellStore.getState().setActiveSection('timeTracking'))
+      expect(shown()).toBe(false)
+      act(() => useShellStore.getState().setActiveSection('dashboard'))
+      expect(shown()).toBe(true)
+    } finally {
+      act(() => useTimeTrackingStore.setState({ timer: null }))
+    }
   })
 
   test('every stacked panel carries a divider, and a dragged height is applied to it', async () => {

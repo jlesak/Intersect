@@ -3001,6 +3001,8 @@
   flex-direction: column;
   /* Every measure below answers to the module's own width: the sidebar can be dragged. */
   container: ix-tt / inline-size;
+  /* What floats over the board stays inside the module. */
+  position: relative;
   /* Clipped rather than hidden: a hidden box still scrolls when something inside takes the focus. */
   overflow: clip;
   background: var(--bg);
@@ -3720,6 +3722,32 @@
 }
 .ix-tt .ix-tt-proposal__all:hover {
   color: var(--text);
+}
+
+/* --- a deleted card can come back: floats over the board, so nothing moves when it shows --- */
+.ix-tt-deleted {
+  position: absolute;
+  inset: auto 0 16px;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  /* The strip beside the note belongs to the cards under it. */
+  pointer-events: none;
+}
+.ix-tt-deleted__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  box-shadow: var(--ix-tt-float);
+  pointer-events: auto;
+  animation: ix-fade var(--dur) var(--ease);
+}
+.ix-tt-deleted__note .ix-btn {
+  height: 28px;
 }
 
 /* Room to spare: let the days breathe. */
@@ -5803,14 +5831,6 @@
   color: var(--accent);
   /* Tabular figures keep the span from jittering as its digits change each second. */
   font-variant-numeric: tabular-nums;
-}
-.ix-timer__what {
-  font-size: 12px;
-  color: var(--text-faint);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* What the running span is for, editable in place. Shorter than a form input because it sits on one
    line with the elapsed figure and Stop; it takes the slack where a surface has any (the Dashboard

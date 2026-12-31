@@ -50,7 +50,10 @@ describe('parseTimeCapture', () => {
     ['45 m ABC-6 review', 45, 'ABC-6', 'review'],
     ['1h 30 min review', 90, null, 'review'],
     ['45min review', 45, null, 'review'],
-    ['1h 30 ABC-5 review', 90, 'ABC-5', 'review']
+    ['1h 30 ABC-5 review', 90, 'ABC-5', 'review'],
+    ['1,5h ABC-5 review', 90, 'ABC-5', 'review'],
+    ['1.25h review', 75, null, 'review'],
+    ['1,5 h review', 90, null, 'review']
   ])('%j reads the whole duration, however it is spaced', (line, minutes, issueKey, description) => {
     expect(parseTimeCapture(line)).toEqual({ durationMs: minutes * 60_000, issueKey, description })
   })

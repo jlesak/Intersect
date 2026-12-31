@@ -11,7 +11,7 @@ import { EntryCard } from './EntryCard'
 const ENTRY: TimeEntry = {
   id: 's1',
   source: 'auto',
-  sessionId: 's1', cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2,
+  sessionId: 's1', measuredDay: '2026-07-06', cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2,
   day: '2026-07-06',
   description: 'Fix the login redirect',
   issueKey: 'PROJ-611',
@@ -83,8 +83,10 @@ test('non-work pill and context actions clear the flag; unavailable transcript d
   act(() => host.querySelector('.ix-tt-card')!.dispatchEvent(new MouseEvent('contextmenu', {
     bubbles: true, clientX: 30, clientY: 30
   })))
-  expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('Přegenerovat')
-  act(() => (document.querySelector('[role="menuitem"]') as HTMLButtonElement).click())
+  const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+  expect(items.map(button => button.textContent)).toEqual(
+    ['Move to Fri 03.07 (⌥←)', 'Move to Tue 07.07 (⌥→)', 'Přegenerovat'])
+  act(() => items[2].click())
   expect(regenerate).toHaveBeenCalled()
   render({ ...nonWork, resumable: false })
   act(() => host.querySelector('.ix-tt-card')!.dispatchEvent(new MouseEvent('contextmenu', {
@@ -333,6 +335,25 @@ test('a project meeting card follows an edited issue key, then its stored projec
   expect(host.querySelector('.ix-tt-card__project')?.textContent).toBe('Build')
 })
 
+test.each(['1,5h', '1.5h'])('%s is one and a half hours', (text) => {
+  render()
+  const input = field('Time spent')
+  type(input, text)
+  press(input, 'Enter')
+  expect(updateEntry.mock.calls).toEqual([[ENTRY, { durationMs: 90 * 60_000 }]])
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+})
+
+test('a time longer than a day that was put back as it was is no error', () => {
+  render({ ...ENTRY, durationMs: 60 * 60 * 60_000 })
+  const input = field('Time spent')
+  type(input, '60h')
+  type(input, '60h 0m')
+  press(input, 'Enter')
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+  expect(updateEntry).not.toHaveBeenCalled()
+})
+
 describe('a duration that cannot be read', () => {
   const card = (): HTMLElement => host.querySelector('.ix-tt-card') as HTMLElement
   const alert = (): string | undefined => host.querySelector('[role="alert"]')?.textContent ?? undefined
@@ -340,9 +361,9 @@ describe('a duration that cannot be read', () => {
   test('Enter keeps the text and the focus and says so, instead of quietly putting the old one back', () => {
     render()
     const input = field('Time spent')
-    type(input, '1,5h')
+    type(input, '1h30x')
     press(input, 'Enter')
-    expect(input.value).toBe('1,5h')
+    expect(input.value).toBe('1h30x')
     expect(input.getAttribute('aria-invalid')).toBe('true')
     expect(alert()).toContain('Not saved')
     expect(document.activeElement).toBe(input)
@@ -362,7 +383,7 @@ describe('a duration that cannot be read', () => {
   test('correcting it saves once and clears the mark', () => {
     render()
     const input = field('Time spent')
-    type(input, '1,5h')
+    type(input, '1h30x')
     press(input, 'Enter')
     type(input, '1h 30m')
     expect(alert()).toBeUndefined()
@@ -374,7 +395,7 @@ describe('a duration that cannot be read', () => {
   test('Escape drops it and shows the saved value again', () => {
     render()
     const input = field('Time spent')
-    type(input, '1,5h')
+    type(input, '1h30x')
     press(input, 'Enter')
     press(input, 'Escape')
     expect(input.value).toBe('1h 0m')
@@ -489,14 +510,62 @@ describe('the keyboard on a card', () => {
   })
 })
 
+describe('moving a card with the keyboard', () => {
+  const card = (): HTMLElement => host.querySelector('.ix-tt-card') as HTMLElement
+  const moveEntry = vi.fn(() => Promise.resolve())
+  const option = (key: string, target: Element, over: KeyboardEventInit = {}): KeyboardEvent => {
+    const event = new KeyboardEvent('keydown', { key, altKey: true, bubbles: true, cancelable: true, ...over })
+    act(() => { target.dispatchEvent(event) })
+    return event
+  }
+  beforeEach(() => useTimeTrackingStore.setState({ moveEntry }))
+
+  // 2026-07-06 is a Monday and 2026-07-10 a Friday: a move steps over the weekend.
+  test.each([
+    ['ArrowRight', '2026-07-06', '2026-07-07'],
+    ['ArrowLeft', '2026-07-06', '2026-07-03'],
+    ['ArrowRight', '2026-07-10', '2026-07-13']
+  ])('Option+%s takes a card of %s to %s', (key, day, target) => {
+    const entry = { ...ENTRY, day }
+    render(entry)
+    expect(option(key, card()).defaultPrevented).toBe(true)
+    expect(moveEntry.mock.calls).toEqual([[entry, target]])
+  })
+
+  test('a held key moves once, and a field keeps its own Option+arrow', () => {
+    render()
+    option('ArrowRight', card())
+    option('ArrowRight', card(), { repeat: true })
+    expect(moveEntry).toHaveBeenCalledTimes(1)
+    expect(option('ArrowRight', field('Description')).defaultPrevented).toBe(false)
+    expect(moveEntry).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('the More menu', () => {
+  const items = (): HTMLButtonElement[] =>
+    [...document.querySelectorAll<HTMLButtonElement>('.ix-menu [role="menuitem"]')]
+
+  test.each([
+    ['manual', { ...ENTRY, source: 'manual' }],
+    ['group', { ...ENTRY, source: 'group', members: [] }]
+  ])('a %s card offers the two moves', (_source, entry) => {
+    const moveEntry = vi.fn(() => Promise.resolve())
+    useTimeTrackingStore.setState({ moveEntry })
+    render(entry as TimeEntry)
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click())
+    expect(items().map((item) => item.textContent)).toEqual(
+      ['Move to Fri 03.07 (⌥←)', 'Move to Tue 07.07 (⌥→)'])
+    act(() => items()[1].click())
+    expect(moveEntry.mock.calls).toEqual([[entry, '2026-07-07']])
+  })
+
   test('takes the keyboard from its button and gives it back', () => {
     render()
     const more = host.querySelector<HTMLButtonElement>('button[aria-label="More"]')!
     act(() => more.click())
-    const item = document.querySelector<HTMLButtonElement>('[role="menuitem"]')!
-    expect(document.activeElement).toBe(item)
-    act(() => item.click())
+    expect(document.activeElement).toBe(items()[0])
+    act(() => items()[2].click())
     expect(regenerate).toHaveBeenCalledWith(ENTRY)
     expect(document.querySelector('[role="menu"]')).toBeNull()
     expect(document.activeElement).toBe(more)

@@ -6,7 +6,7 @@ import { useProjectsStore } from '@renderer/features/projects'
 import { IconChevronDown, IconChevronRight } from '@renderer/shared/ui/icons'
 import { focusByArrow, focusPastCard, isTyping } from '../boardFocus'
 import { useTimeTrackingStore } from '../store'
-import { normalizeIssueKey, parseDuration } from '../time'
+import { normalizeIssueKey, parseDuration, weekdayBeside } from '../time'
 import { CardActions } from './CardActions'
 import { CardMenu, type MenuPosition } from './CardMenu'
 import { GroupMembers } from './GroupMembers'
@@ -39,7 +39,8 @@ function selectOnFirstClick(e: MouseEvent<HTMLInputElement>): void {
  * corrected or Escape drops it: putting the old value back would look like a save.
  *
  * With the card itself focused, the arrows walk the board, Enter edits the description, Space
- * selects the card, G groups the selection and Cmd+Backspace deletes the card.
+ * selects the card, G groups the selection, Option+Left and Option+Right move the card to another
+ * day and Cmd+Backspace deletes it.
  */
 export function EntryCard({ entry, selected = false, selecting = false, onSelect }: {
   entry: TimeEntry
@@ -186,8 +187,11 @@ export function EntryCard({ entry, selected = false, selecting = false, onSelect
   }
 
   /** Whether the typed duration is one that cannot be saved; empty text is a change of mind. */
-  const unreadableTime = (): boolean =>
-    dirty.current.time && time.trim() !== '' && parseDuration(time) === null
+  const unreadableTime = (): boolean => {
+    // A long timer span shows a time that could not be typed, and leaving it as it is changes nothing.
+    const untouched = !dirty.current.time || time === formatDuration(entry.durationMs)
+    return !untouched && time.trim() !== '' && parseDuration(time) === null
+  }
 
   const commitTime = (): void => {
     editing.current.time = false
@@ -247,10 +251,17 @@ export function EntryCard({ entry, selected = false, selecting = false, onSelect
 
   function cardKeyDown(e: KeyboardEvent<HTMLDivElement>): void {
     if (e.target !== e.currentTarget) return
-    // Delete is final, so it takes the modifier that Finder asks for as well.
+    // Delete takes the modifier that Finder asks for as well.
     if (e.metaKey && e.key === 'Backspace' && !e.repeat && entry.source !== 'group') {
       e.preventDefault()
       remove()
+      return
+    }
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : null
+    if (step && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      e.preventDefault()
+      const day = weekdayBeside(entry.day, step)
+      if (!e.repeat) void useTimeTrackingStore.getState().moveEntry(entry, day)
       return
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return
@@ -325,7 +336,6 @@ export function EntryCard({ entry, selected = false, selecting = false, onSelect
         onSelect(e.shiftKey)
       }}
       onContextMenu={(e) => {
-        if (entry.source !== 'auto') return
         e.preventDefault()
         setMenu({ x: e.clientX, y: e.clientY, opener: null })
       }}
@@ -428,7 +438,7 @@ export function EntryCard({ entry, selected = false, selecting = false, onSelect
           onDelete={remove}
         />
       )}
-      {menu && entry.source === 'auto' && (
+      {menu && (
         <CardMenu entry={entry} position={menu} onClose={() => setMenu(null)} />
       )}
       {isGroup && expanded && <GroupMembers group={entry} />}

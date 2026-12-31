@@ -1,11 +1,13 @@
 import type {
   NewManualTimeEntry,
+  RestoredEntry,
   RunningTimer,
+  SingleEntryRef,
   TimeEntry,
   TimeEntryRef,
   TimeEntryUpdate
 } from '@common/domain'
-import { addDays, weekStartOf } from '@common/week'
+import { addDays, dateOfDayKey, weekStartOf } from '@common/week'
 import { createStore } from '@renderer/shared/store/createStore'
 import { reportError, useToastStore } from '@renderer/shared/ui/toast'
 import * as api from './ipc'
@@ -21,6 +23,7 @@ export interface FreshCard {
 }
 
 type GroupEntry = Extract<TimeEntry, { source: 'group' }>
+type SingleEntry = Exclude<TimeEntry, { source: 'group' }>
 
 /** The two shapes the shown week can be copied in. */
 export type WeekExportFormat = 'text' | 'csv'
@@ -40,6 +43,10 @@ interface TimeTrackingState {
   entryDay: string | null
   /** The card the last action produced, until that card has scrolled itself into view. */
   fresh: FreshCard | null
+  /** What undoes each delete that can still be undone, the latest last. */
+  deletes: string[]
+  /** The delete the "Deleted" note is about, while it is on screen. */
+  deletedNote: string | null
   /** The work timer currently running, or null. Elapsed time is derived from it, never stored. */
   timer: RunningTimer | null
   /**
@@ -71,7 +78,12 @@ interface TimeTrackingState {
   updateEntry(entry: TimeEntry, update: Partial<TimeEntryUpdate>): Promise<boolean>
   removeEntry(entry: TimeEntry): Promise<void>
   /** Delete one member of a group. */
-  removeMember(group: GroupEntry, member: TimeEntry): Promise<void>
+  removeMember(group: GroupEntry, member: SingleEntry): Promise<void>
+  /** Bring the last deleted card back and move to it, in its own week if another one is shown. */
+  undoDelete(): Promise<void>
+  dismissDeletedNote(): void
+  /** Show a card, or a whole group, on another weekday. The board follows it into another week. */
+  moveEntry(entry: TimeEntry, day: string): Promise<void>
   selectEntry(entry: TimeEntry, dayEntries: TimeEntry[], shift: boolean): void
   clearSelection(): void
   setEntryLine(text: string): void
@@ -103,14 +115,21 @@ interface TimeTrackingState {
   stopTimer(): Promise<void>
 }
 
-const reference = (entry: TimeEntry): TimeEntryRef => entry.source === 'auto'
-  ? { source: 'auto', sessionId: entry.sessionId, day: entry.day }
-  : { source: entry.source, id: entry.id }
+const autoRef = (entry: Extract<TimeEntry, { source: 'auto' }>) =>
+  ({ source: 'auto' as const, sessionId: entry.sessionId, day: entry.measuredDay })
+
+const singleRef = (entry: SingleEntry): SingleEntryRef =>
+  entry.source === 'auto' ? autoRef(entry) : { source: 'manual', id: entry.id }
+
+const reference = (entry: TimeEntry): TimeEntryRef =>
+  entry.source === 'group' ? { source: 'group', id: entry.id } : singleRef(entry)
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) => {
   let readSequence = 0
+  /** The last delete still waiting for its answer, which carries the token of its undo. */
+  let deleting: Promise<unknown> = Promise.resolve()
   /** Reload the shown week; a response for a week no longer shown is dropped. */
   async function reload(): Promise<void> {
     const weekStart = get().weekStart
@@ -151,6 +170,27 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
     return ok
   }
 
+  /** Delete one card and keep its undo. `then` runs once the card is gone from the core. */
+  async function remove(entry: SingleEntry, then?: () => void): Promise<void> {
+    const op = async (): Promise<void> => {
+      const token = await api.deleteEntry(singleRef(entry))
+      set((s) => ({ deletes: [...s.deletes, token], deletedNote: token }))
+      then?.()
+    }
+    deleting = mutate(op, 'Could not delete the entry')
+    await deleting
+  }
+
+  /**
+   * Put the keyboard on a card that has just landed on a day. Only after the board was read again:
+   * until then the card is still drawn in its old place, and would answer from there.
+   */
+  async function moveTo({ id, day }: RestoredEntry): Promise<void> {
+    const week = weekStartOf(dateOfDayKey(day).getTime())
+    if (week !== get().weekStart) await get().loadWeek(week)
+    set({ fresh: { id, focus: 'card' } })
+  }
+
   return {
     reload,
     subscribe() { return api.onChanged(() => {
@@ -165,6 +205,8 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
     entryLine: '',
     entryDay: null,
     fresh: null,
+    deletes: [],
+    deletedNote: null,
     timer: null,
     summaryOpen: false,
 
@@ -348,29 +390,45 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
     },
 
     async removeEntry(entry) {
-      await mutate(() => api.deleteEntry(reference(entry)), 'Could not delete the entry')
+      if (entry.source !== 'group') await remove(entry)
     },
 
     async removeMember(group, member) {
       const rest = group.members.filter((other) => other.id !== member.id)
-      const remove = async (): Promise<void> => {
-        await api.deleteEntry(reference(member))
+      await remove(member, () => {
         // The core dissolves a group of one, and its last member is what stays on the board.
         if (rest.length === 1) set({ fresh: { id: rest[0].id, focus: 'card' } })
-      }
-      await mutate(remove, 'Could not delete the entry')
+      })
+    },
+
+    async undoDelete() {
+      await deleting
+      const token = get().deletes.at(-1)
+      if (!token) return
+      set((s) => ({ deletes: s.deletes.slice(0, -1), deletedNote: null }))
+      let restored: RestoredEntry | undefined
+      const undo = async (): Promise<void> => { restored = await api.undoDelete(token) }
+      await mutate(undo, 'Could not undo the delete')
+      if (restored) await moveTo(restored)
+    },
+
+    dismissDeletedNote() {
+      set({ deletedNote: null })
+    },
+
+    async moveEntry(entry, day) {
+      const move = (): Promise<void> => api.moveEntry(reference(entry), day)
+      if (await mutate(move, 'Could not move the entry')) await moveTo({ id: entry.id, day })
     },
 
     async confirmWork(entry) {
       if (entry.source !== 'auto') return
-      await mutate(() => api.confirmWork({ source: 'auto', sessionId: entry.sessionId,
-        day: entry.day }), 'Could not mark the card as work')
+      await mutate(() => api.confirmWork(autoRef(entry)), 'Could not mark the card as work')
     },
 
     async regenerate(entry) {
       if (entry.source !== 'auto') return
-      await mutate(() => api.regenerate({ source: 'auto', sessionId: entry.sessionId,
-        day: entry.day }), 'Could not queue the summary')
+      await mutate(() => api.regenerate(autoRef(entry)), 'Could not queue the summary')
     },
 
     async startTimer(description, issueKey) {

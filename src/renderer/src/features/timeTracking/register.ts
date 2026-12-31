@@ -8,6 +8,7 @@ import { TimerRailBadge } from './components/SidebarTimer'
 import { TimeTrackingView } from './components/TimeTrackingView'
 import { useToastStore } from '@renderer/shared/ui/toast'
 import { labelledCapture, parseTimeCapture } from './captureInput'
+import { refreshBoard } from './refreshBoard'
 import { formatTotal, loggedEntryMessage } from './time'
 import { useTimeTrackingStore } from './store'
 import { useAgentRuntimeStore } from './agentRuntimeStore'
@@ -33,9 +34,9 @@ export function registerTimeTrackingFeature(): void {
     group: 'Refresh',
     keywords: ['worklog', 'hours', 'timesheet', 'sync', 'reload'],
     handler: async () => {
-      // Refresh the worklog board and the agent-runtime supporting figures together.
+      // Refresh the board and the agent-runtime supporting figures together.
       await Promise.all([
-        useTimeTrackingStore.getState().refresh(),
+        refreshBoard(),
         useAgentRuntimeStore.getState().refresh()
       ])
     }

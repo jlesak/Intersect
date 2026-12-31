@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 import { IconRefresh } from '@renderer/shared/ui/icons'
+import { useMeetingsStore } from '../meetingsStore'
+import { refreshBoard } from '../refreshBoard'
 import { rollupByIssue } from '../rollup'
 import { useTimeTrackingStore } from '../store'
 import { formatTotal } from '../time'
@@ -11,11 +13,13 @@ import { formatTotal } from '../time'
 export function SidebarTimeTracking() {
   const entries = useTimeTrackingStore((s) => s.entries)
   const loading = useTimeTrackingStore((s) => s.status === 'loading')
+  const fetchingMeetings = useMeetingsStore((s) => s.loading)
   const rows = useMemo(() => rollupByIssue(entries), [entries])
 
-  // Not `disabled` while it runs: that would drop the keyboard focus to the page.
+  // Not `disabled` while it runs: that would drop the keyboard focus to the page. A calendar can
+  // take a minute to answer, so it does not hold back the next refresh.
   function refresh(): void {
-    if (!loading) void useTimeTrackingStore.getState().refresh()
+    if (!loading) void refreshBoard()
   }
 
   return (
@@ -30,7 +34,9 @@ export function SidebarTimeTracking() {
           aria-disabled={loading}
           onClick={refresh}
         >
-          {loading ? <span className="ix-spinner" aria-hidden /> : <IconRefresh width={14} height={14} />}
+          {loading || fetchingMeetings
+            ? <span className="ix-spinner" aria-hidden />
+            : <IconRefresh width={14} height={14} />}
         </button>
       </div>
       <ul className="ix-sidebar__list ix-tt-issues">

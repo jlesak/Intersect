@@ -8,6 +8,7 @@ import { useAgentRuntimeStore } from '../agentRuntimeStore'
 import { focusFirstCard, isTyping } from '../boardFocus'
 import { dayName, defaultEntryDay, formatWeekRange, groupByDay } from '../time'
 import { DayColumn } from './DayColumn'
+import { DeletedNote } from './DeletedNote'
 import { EntryComposer } from './EntryComposer'
 import { TimerControl } from './TimerControl'
 import { WeekSummary, WeekTotal } from './WeekSummary'
@@ -50,7 +51,9 @@ export function TimeTrackingView() {
     void useAgentRuntimeStore.getState().loadWeek(weekStart)
   }, [weekStart])
 
-  useEffect(() => { void useMeetingsStore.getState().loadProposals(today) }, [today])
+  useEffect(() => {
+    void useMeetingsStore.getState().loadProposals(weekStart)
+  }, [weekStart])
 
   // An empty line starts every visit at its default day.
   useEffect(() => {
@@ -66,10 +69,16 @@ export function TimeTrackingView() {
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent): void => {
-      if (e.key.toLowerCase() !== 'n' || e.metaKey || e.ctrlKey || e.altKey) return
-      if (isTyping() || !boardHasKeyboard()) return
-      e.preventDefault()
-      composer.current?.focus()
+      if (e.ctrlKey || e.altKey || isTyping() || !boardHasKeyboard()) return
+      const key = e.key.toLowerCase()
+      if (key === 'n' && !e.metaKey) {
+        e.preventDefault()
+        composer.current?.focus()
+      }
+      if (key === 'z' && e.metaKey && !e.shiftKey) {
+        e.preventDefault()
+        if (!e.repeat) void useTimeTrackingStore.getState().undoDelete()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -195,11 +204,12 @@ export function TimeTrackingView() {
               isToday={day === today}
               isTarget={day === entryDay}
               runtime={runtimeByDay[day]}
-              proposals={day === today ? proposals.filter((p) => p.day === today) : []}
+              proposals={proposals.filter((p) => p.day === day)}
               onAdd={compose}
             />
           ))}
         </div>
+        <DeletedNote />
       </div>
     </div>
   )
@@ -207,7 +217,7 @@ export function TimeTrackingView() {
 
 const weekOf = (day: string): string => weekStartOf(dateOfDayKey(day).getTime())
 
-/** Whether a plain letter key can only be meant for the board: nothing else holds the focus. */
+/** Whether a key can only be meant for the board: nothing else holds the focus. */
 function boardHasKeyboard(): boolean {
   const active = document.activeElement
   return active === null || active === document.body || active.closest('.ix-tt') !== null

@@ -597,7 +597,7 @@ describe('migrations', () => {
     addEdit.run('deleted', null, null, 60000, 1, 43)
     const before = db.prepare('SELECT * FROM time_entry_override ORDER BY session_id').all()
 
-    runMigrations(db)
+    runMigrations(db, 36)
 
     expect(db.prepare('SELECT * FROM time_entry_override ORDER BY session_id').all()).toEqual(before)
     addEdit.run('later', 'Only text', null, null, 0, 44)
@@ -607,6 +607,23 @@ describe('migrations', () => {
     expect(() => addEdit.run('kept', null, null, null, 0, 45)).toThrow(/UNIQUE/)
     db.exec('PRAGMA foreign_keys = ON')
     expect(() => addEdit.run('unknown', null, null, null, 0, 46)).toThrow(/FOREIGN KEY/)
+  })
+
+  test('an edited card keeps its issue key and its day while both become optional', () => {
+    const db = new DatabaseSync(':memory:')
+    runMigrations(db, 36)
+    db.exec(`INSERT INTO time_session_day
+      (session_id, day, title, cwd, auto_description, first_timestamp, last_timestamp,
+       active_duration_ms, updated_at) VALUES ('s1', '2026-07-06', 't', '/w', 'a', 1, 2, 3, 4)`)
+    db.exec(`INSERT INTO time_entry_override
+      (session_id, day, description, issue_key, duration_ms, deleted, updated_at)
+      VALUES ('s1', '2026-07-06', 'Owner text', 'AB-1', NULL, 0, 42)`)
+
+    runMigrations(db)
+
+    expect(db.prepare('SELECT * FROM time_entry_override').all()).toEqual([{ session_id: 's1',
+      day: '2026-07-06', description: 'Owner text', issue_key: 'AB-1', duration_ms: null,
+      deleted: 0, updated_at: 42, issue_key_edited: 1, shown_day: null }])
   })
 
   test('tabs gains the suspend columns and the session_lifecycle_events audit table', () => {

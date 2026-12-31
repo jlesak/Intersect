@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import type { TimeEntry } from '@common/domain'
 import { ContextMenu, type MenuEntry } from '@renderer/shared/ui/ContextMenu'
 import { useTimeTrackingStore } from '../store'
+import { formatShortDay, weekdayBeside } from '../time'
 
 /** Where the menu opened, and the button that opened it when it was not a right-click. */
 export interface MenuPosition {
@@ -11,12 +12,13 @@ export interface MenuPosition {
 }
 
 /**
- * The rarer actions of a session's card. Opened from its button the menu takes the keyboard and
+ * The rarer actions of a card: the two moves every card has, and what only a session's card can do.
+ * Opened from its button the menu takes the keyboard and
  * gives it back, which the shared menu leaves to its caller; opened by a right-click it leaves the
  * focus where it was.
  */
 export function CardMenu({ entry, position, onClose }: {
-  entry: Extract<TimeEntry, { source: 'auto' }>
+  entry: TimeEntry
   position: MenuPosition
   onClose: () => void
 }) {
@@ -31,14 +33,23 @@ export function CardMenu({ entry, position, onClose }: {
 
   const store = useTimeTrackingStore.getState()
   const entries: MenuEntry[] = []
-  if (entry.isWork === false && !entry.workConfirmed) {
+  const before = weekdayBeside(entry.day, -1)
+  const after = weekdayBeside(entry.day, 1)
+  entries.push(
+    { label: `Move to ${formatShortDay(before)} (⌥←)`, onClick: () => void store.moveEntry(entry, before) },
+    { label: `Move to ${formatShortDay(after)} (⌥→)`, onClick: () => void store.moveEntry(entry, after) }
+  )
+  if (entry.source === 'auto') entries.push({ separator: true })
+  if (entry.source === 'auto' && entry.isWork === false && !entry.workConfirmed) {
     entries.push({ label: 'Je pracovní', onClick: () => void store.confirmWork(entry) })
   }
-  entries.push({
-    label: entry.resumable ? 'Přegenerovat' : 'Přegenerovat (přepis není dostupný)',
-    disabled: !entry.resumable,
-    onClick: () => void store.regenerate(entry)
-  })
+  if (entry.source === 'auto') {
+    entries.push({
+      label: entry.resumable ? 'Přegenerovat' : 'Přegenerovat (přepis není dostupný)',
+      disabled: !entry.resumable,
+      onClick: () => void store.regenerate(entry)
+    })
+  }
 
   function close(): void {
     onClose()

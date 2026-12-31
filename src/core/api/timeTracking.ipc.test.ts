@@ -8,7 +8,7 @@ import { createTimeTrackingHandlers, timeTrackingWireRoutes } from './timeTracki
 const entry = (over: Partial<TimeEntry> = {}): TimeEntry => ({
   id: 's1',
   source: 'auto',
-  sessionId: 's1', cwd: '/work', resumable: true, isWork: null, workConfirmed: false,
+  sessionId: 's1', measuredDay: '2026-07-06', cwd: '/work', resumable: true, isWork: null, workConfirmed: false,
   firstTimestamp: 1, lastTimestamp: 2,
   day: '2026-07-06',
   description: 'Session s1',
@@ -30,7 +30,9 @@ function makeService(over: Partial<TimeTrackingService> = {}): TimeTrackingServi
     refreshWeek: vi.fn(async () => [entry({ id: 's2' })]),
     addManual: vi.fn(() => entry({ id: 'm1', source: 'manual' })),
     updateEntry: vi.fn(async () => entry({ durationMs: 1 })),
-    deleteEntry: vi.fn(async () => {}),
+    deleteEntry: vi.fn(async () => 'undo-1'),
+    undoDelete: vi.fn(async () => ({ id: 'm1', day: '2026-07-06' })),
+    moveEntry: vi.fn(async () => {}),
     updateEntryPrepared: vi.fn(() => {}),
     deleteEntryPrepared: vi.fn(() => {}),
     groupEntries: vi.fn(() => 'g1'),
@@ -79,8 +81,17 @@ describe('timeTracking handlers', () => {
   test('deleteEntry delegates source and id', async () => {
     const service = makeService()
     const h = createTimeTrackingHandlers({ service })
-    await h.deleteEntry({ source: 'manual', id: 'm1' })
+    await expect(h.deleteEntry({ source: 'manual', id: 'm1' })).resolves.toBe('undo-1')
     expect(service.deleteEntry).toHaveBeenCalledWith({ source: 'manual', id: 'm1' })
+  })
+
+  test('undoDelete and moveEntry delegate their arguments', async () => {
+    const service = makeService()
+    const h = createTimeTrackingHandlers({ service })
+    await expect(h.undoDelete('undo-1')).resolves.toEqual({ id: 'm1', day: '2026-07-06' })
+    expect(service.undoDelete).toHaveBeenCalledWith('undo-1')
+    await h.moveEntry({ source: 'group', id: 'g1' }, '2026-07-07')
+    expect(service.moveEntry).toHaveBeenCalledWith({ source: 'group', id: 'g1' }, '2026-07-07')
   })
 
   test('wraps a thrown error as a message-only Error', async () => {
@@ -155,6 +166,8 @@ describe('timeTrackingWireRoutes', () => {
         Channel.timeTrackingAddManual,
         Channel.timeTrackingUpdateEntry,
         Channel.timeTrackingDeleteEntry,
+        Channel.timeTrackingUndoDelete,
+        Channel.timeTrackingMoveEntry,
         Channel.timeTrackingGroupEntries,
         Channel.timeTrackingGroupDayByIssue,
         Channel.timeTrackingUpdateGroup,

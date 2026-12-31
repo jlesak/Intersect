@@ -8,7 +8,7 @@ import { IconSelect, IconSplit, IconTerminal } from './icons'
 /**
  * What can be done to a card beyond editing it. The bar floats over the card's top edge, on hover
  * and on keyboard focus, so it costs the card no room and never covers what the card says. Delete
- * stands apart from the rest, because it cannot be undone.
+ * stands apart from the rest, because it takes the card away.
  */
 export function CardActions({ entry, menuOpen, onSelect, onResume, onMenu, onDelete }: {
   entry: TimeEntry
@@ -18,9 +18,14 @@ export function CardActions({ entry, menuOpen, onSelect, onResume, onMenu, onDel
   onMenu: (position: MenuPosition) => void
   onDelete: () => void
 }) {
-  if (entry.source === 'group') {
-    return (
-      <div className="ix-tt-card__actions">
+  function openMenu(button: HTMLButtonElement): void {
+    const box = button.getBoundingClientRect()
+    onMenu({ x: box.left, y: box.bottom + 4, opener: button })
+  }
+
+  return (
+    <div className={`ix-tt-card__actions${menuOpen ? ' ix-tt-card__actions--open' : ''}`}>
+      {entry.source === 'group' && (
         <button
           type="button"
           className="ix-iconbtn"
@@ -30,18 +35,8 @@ export function CardActions({ entry, menuOpen, onSelect, onResume, onMenu, onDel
         >
           <IconSplit />
         </button>
-      </div>
-    )
-  }
-
-  function openMenu(button: HTMLButtonElement): void {
-    const box = button.getBoundingClientRect()
-    onMenu({ x: box.left, y: box.bottom + 4, opener: button })
-  }
-
-  return (
-    <div className={`ix-tt-card__actions${menuOpen ? ' ix-tt-card__actions--open' : ''}`}>
-      {onSelect && (
+      )}
+      {entry.source !== 'group' && onSelect && (
         <button
           type="button"
           className="ix-iconbtn"
@@ -63,28 +58,28 @@ export function CardActions({ entry, menuOpen, onSelect, onResume, onMenu, onDel
           <IconTerminal />
         </button>
       )}
-      {entry.source === 'auto' && (
-        <button
-          type="button"
-          className="ix-iconbtn"
-          title="More"
-          aria-label="More"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={(e) => openMenu(e.currentTarget)}
-        >
-          <IconMore width={14} height={14} />
-        </button>
-      )}
       <button
         type="button"
-        className="ix-iconbtn ix-tt-card__delete"
-        title="Delete (⌘⌫)"
-        aria-label="Delete"
-        onClick={(e) => { if (!isSecondClick(e)) onDelete() }}
+        className="ix-iconbtn"
+        title="More"
+        aria-label="More"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={(e) => openMenu(e.currentTarget)}
       >
-        <IconTrash width={13} height={13} />
+        <IconMore width={14} height={14} />
       </button>
+      {entry.source !== 'group' && (
+        <button
+          type="button"
+          className="ix-iconbtn ix-tt-card__delete"
+          title="Delete (⌘⌫)"
+          aria-label="Delete"
+          onClick={(e) => { if (!isSecondClick(e)) onDelete() }}
+        >
+          <IconTrash width={13} height={13} />
+        </button>
+      )}
     </div>
   )
 }

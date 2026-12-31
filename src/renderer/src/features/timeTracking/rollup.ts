@@ -1,11 +1,13 @@
 import type { Project, ProjectOverride, TimeEntry } from '@common/domain'
 import { effectiveProject, indexOverrides, resolveJiraProject } from '@common/projectAssign'
+import { attributedTime } from './groupShares'
 
 /**
  * Weekly rollups over the entries the board already holds: what the week added up to per issue and
  * per project. Both are pure derivations of the same list the grand total is computed from, so the
  * buckets always sum to the figure in the topbar. Nothing here filters, because a rollup that drops
- * a card the board shows would put two disagreeing totals on one screen.
+ * a card the board shows would put two disagreeing totals on one screen. A group without an issue
+ * of its own counts by its members.
  */
 
 /** The bucket holding time that carries no issue key at all (meetings, reviews, interruptions). */
@@ -57,7 +59,7 @@ function ordered(buckets: Map<string, RollupRow>): RollupRow[] {
 /** The week's time per issue key, with unattributed time gathered under `No issue`. */
 export function rollupByIssue(entries: TimeEntry[]): RollupRow[] {
   const buckets = new Map<string, RollupRow>()
-  for (const e of entries) {
+  for (const e of attributedTime(entries)) {
     if (e.issueKey === null) accumulate(buckets, NO_ISSUE_KEY, 'No issue', true, e.durationMs)
     else accumulate(buckets, e.issueKey, e.issueKey, false, e.durationMs)
   }
@@ -78,10 +80,10 @@ export function rollupByProject(
   const index = indexOverrides(overrides)
   const nameById = new Map(projects.map((p) => [p.id, p.name]))
   const buckets = new Map<string, RollupRow>()
-  for (const e of entries) {
+  for (const e of attributedTime(entries)) {
     const projectId =
       e.issueKey === null
-        ? (e.source === 'manual' ? e.projectId ?? null : null)
+        ? e.projectId
         : effectiveProject('jira', e.issueKey, resolveJiraProject(e.issueKey, projects), index)
     // An id with no project behind it is an override left by a deleted project, which claims
     // nothing any more and belongs with the rest of the unclaimed time.

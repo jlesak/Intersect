@@ -118,7 +118,8 @@ test('does not save a result after the snapshot becomes excluded or deleted', as
   const pending = t.scheduler.tick()
   await vi.waitFor(() => expect(t.summarize).toHaveBeenCalledTimes(1))
   t.overrides.upsert('s1', DAY, { description: null, issueKey: null,
-    durationMs: 360_000, deleted: true })
+    durationMs: 360_000,
+      issueKeyEdited: true, shownDay: null, deleted: true })
   release({ summary: 'Oprava validace.', isWork: true })
   await pending
   expect(t.repo.get('s1', DAY)?.summary).toBeNull()
