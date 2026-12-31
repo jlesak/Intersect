@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 vi.mock('./ipc')
 vi.mock('./agentRuntimeIpc')
+vi.mock('./meetingsIpc')
 import type { TimeEntry } from '@common/domain'
 import { dayKeyOf, weekStartOf } from '@common/week'
 import {
@@ -101,6 +102,20 @@ describe('the time: capture', () => {
     await capture('time: 30m FID-123 sprint review')
 
     expect(messages()).toEqual(['Could not add the entry: database is locked'])
+  })
+
+  test('a line that names only an issue is logged under that issue', async () => {
+    mocked.addManual.mockResolvedValue({} as never)
+    await capture('time: 45m ABC-123')
+    expect(mocked.addManual).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'ABC-123', issueKey: 'ABC-123', durationMs: 2_700_000 })
+    )
+  })
+
+  test('a duration alone logs nothing, because the core would refuse it', async () => {
+    await capture('time: 45m')
+    expect(mocked.addManual).not.toHaveBeenCalled()
+    expect(messages()).toEqual([])
   })
 
   test('a line with no duration logs nothing at all', async () => {

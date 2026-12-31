@@ -35,7 +35,7 @@ function setup(now = Date.UTC(2026, 10, 25), zone = 'Europe/Prague') {
   const dispatch = createTimeCliDispatcher({ service, db, groups, now: () => now,
     zone: () => zone, scannerReady: async () => {},
     changed: () => { broadcasts++ }, isSynced: ref => synced.has(ref) })
-  return { db, day, dispatch, synced, snapshots, get broadcasts() { return broadcasts } }
+  return { db, day, service, dispatch, synced, snapshots, get broadcasts() { return broadcasts } }
 }
 
 test('CLI writes commit one audit row and broadcast only after a successful mutation', async () => {
@@ -238,6 +238,29 @@ test('a text edit leaves an auto card and its group following later activity', a
     description: 'Group text' })).code).toBe(0)
   measure(1_200_000)
   expect(await total()).toBe(1_260_000)
+  t.db.close()
+})
+
+test('a card moved to another day is listed there and keeps its reference', async () => {
+  const t = setup()
+  const moved = '2026-11-24'
+  t.snapshots.upsert({ sessionId: 's1', day: t.day, title: 'Title', cwd: '/work', gitBranch: null,
+    autoDescription: 'Auto', firstTimestamp: 1, lastTimestamp: 2, activeDurationMs: 600_000 })
+  await t.service.moveEntry({ source: 'auto', sessionId: 's1', day: t.day }, moved)
+  const ref = `auto:s1:${t.day}`
+  expect((await t.dispatch({ command: 'list', day: t.day })).value).toEqual([])
+  expect((await t.dispatch({ command: 'list', day: moved })).value).toEqual([
+    expect.objectContaining({ ref, day: moved })])
+
+  expect((await t.dispatch({ command: 'edit', actor: 'user', ref, description: 'Owner text' })).code).toBe(0)
+  const call = (await t.dispatch({ command: 'add', actor: 'user', day: moved, duration: '1m',
+    description: 'Call' })).value as { ref: string }
+  expect((await t.dispatch({ command: 'group', actor: 'user', refs: [ref, call.ref] })).code).toBe(0)
+  expect((await t.dispatch({ command: 'list', day: moved })).value).toEqual([
+    expect.objectContaining({ source: 'group', day: moved, durationMs: 660_000 })])
+  t.synced.add(ref)
+  expect((await t.dispatch({ command: 'edit', actor: 'user', ref: call.ref,
+    description: 'Changed' })).code).toBe(4)
   t.db.close()
 })
 

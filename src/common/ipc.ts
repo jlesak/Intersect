@@ -55,12 +55,14 @@ import type {
   ReviewSettings,
   ReviewSession,
   SidebarLayout,
+  RestoredEntry,
   RunningTimer,
   SessionSettings,
   SessionSummary,
   SessionTranscript,
   Tab,
   TimeEntry,
+  SingleEntryRef,
   TimeEntryRef,
   TimeTrackingSettings,
   MeetingRoutingSettings,
@@ -340,7 +342,8 @@ export interface IpcApi {
     get(day: string): Promise<MeetingSnapshot>
     open(day: string): Promise<MeetingSnapshot>
     refresh(day: string): Promise<MeetingSnapshot>
-    listProposals(day: string): Promise<MeetingProposal[]>
+    /** The unanswered suggestions of the Monday-Friday week starting at the given Monday. */
+    listProposals(weekStart: string): Promise<MeetingProposal[]>
     accept(source: 'microsoft365', externalId: string): Promise<TimeEntry | null>
     acceptAll(day: string): Promise<TimeEntry[]>
     decline(source: 'microsoft365', externalId: string): Promise<void>
@@ -360,8 +363,15 @@ export interface IpcApi {
      * fields the user changed: a sent duration stops an auto card from following later activity.
      */
     updateEntry(ref: TimeEntryRef, update: Partial<TimeEntryUpdate>): Promise<TimeEntry>
-    /** Delete a card. An auto card is tombstoned so it never resurrects on a later re-scan. */
-    deleteEntry(ref: TimeEntryRef): Promise<void>
+    /**
+     * Delete a card and answer with the token that undoes it. An auto card is tombstoned so it
+     * never resurrects on a later re-scan.
+     */
+    deleteEntry(ref: SingleEntryRef): Promise<string>
+    /** Bring a deleted card back exactly as it was. Rejects after the app was restarted. */
+    undoDelete(token: string): Promise<RestoredEntry>
+    /** Show a card, or a whole group, on another weekday. */
+    moveEntry(ref: TimeEntryRef, day: string): Promise<void>
     groupEntries(refs: TimeEntryRef[]): Promise<string>
     groupDayByIssue(day: string): Promise<string[]>
     updateGroup(id: string, update: Partial<TimeEntryUpdate>): Promise<void>
@@ -816,6 +826,8 @@ export const Channel = {
   timeTrackingAddManual: 'timeTracking:addManual',
   timeTrackingUpdateEntry: 'timeTracking:updateEntry',
   timeTrackingDeleteEntry: 'timeTracking:deleteEntry',
+  timeTrackingUndoDelete: 'timeTracking:undoDelete',
+  timeTrackingMoveEntry: 'timeTracking:moveEntry',
   timeTrackingGroupEntries: 'timeTracking:groupEntries',
   timeTrackingGroupDayByIssue: 'timeTracking:groupDayByIssue',
   timeTrackingUpdateGroup: 'timeTracking:updateGroup',

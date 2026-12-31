@@ -1,11 +1,16 @@
 import { describe, expect, test } from 'vitest'
 import type { TimeEntry } from '@common/domain'
 import {
+  dayName,
+  defaultEntryDay,
+  formatAgentRuntime,
   formatDayDate,
   formatElapsed,
+  formatShortDay,
   formatTotal,
   formatWeekRange,
   groupByDay,
+  loggedEntryMessage,
   loggedEntryNotice,
   normalizeIssueKey,
   parseDuration,
@@ -30,25 +35,40 @@ describe('parseDuration', () => {
     ['1h30', 90],
     ['2h', 120],
     ['90m', 90],
+    ['90min', 90],
+    ['1h 30 min', 90],
     ['90', 90],
     ['45m', 45],
     ['1:30', 90],
     ['1:5', 65],
     ['0:45', 45],
     ['2H', 120],
-    ['  1h  15m  ', 75]
+    ['  1h  15m  ', 75],
+    ['1,5h', 90],
+    ['1.5h', 90],
+    ['1,25 h', 75],
+    ['0.1H', 6],
+    ['7,33h', 440]
   ])('parses %s as %i minutes', (input, minutes) => {
     expect(parseDuration(input)).toBe(minutes * 60_000)
   })
 
-  test.each([['', null], ['   ', null], ['abc', null], ['h', null], ['1x', null], ['30m 1h', null], ['1:75', null], ['1.5h', null], ['-30m', null]])(
+  test.each([['', null], ['   ', null], ['abc', null], ['h', null], ['1x', null], ['30m 1h', null], ['1:75', null], ['1.5', null], ['1,5m', null], ['1,5h 10m', null], ['1.5.5h', null], [',5h', null], ['-30m', null]])(
     'rejects %j',
     (input) => {
       expect(parseDuration(input as string)).toBeNull()
     }
   )
 
-  test.each([['0'], ['0m'], ['0h'], ['0:00'], ['0h 0m']])(
+  test('a day holds at most 24 hours', () => {
+    expect(parseDuration('24h')).toBe(24 * 60 * 60_000)
+    expect(parseDuration('24h 1m')).toBeNull()
+    expect(parseDuration('24,0h')).toBe(24 * 60 * 60_000)
+    expect(parseDuration('24,5h')).toBeNull()
+    expect(parseDuration('1766500000000')).toBeNull()
+  })
+
+  test.each([['0'], ['0m'], ['0h'], ['0:00'], ['0h 0m'], ['0,0h'], ['0,001h']])(
     'rejects the zero duration %j - nothing was logged',
     (input) => {
       expect(parseDuration(input)).toBeNull()
@@ -159,5 +179,51 @@ describe('date labels', () => {
 
   test('formatWeekRange across a year boundary uses the end year', () => {
     expect(formatWeekRange('2026-12-28')).toBe('28.12 – 01.01.2027')
+  })
+})
+
+describe('naming a day', () => {
+  test('dayName gives the full English name', () => {
+    expect(dayName('2026-08-05')).toBe('Wednesday')
+    expect(dayName('2026-08-09')).toBe('Sunday')
+  })
+
+  test('formatShortDay gives the shortest form that still names it', () => {
+    expect(formatShortDay('2026-08-05')).toBe('Wed 05.08')
+  })
+})
+
+describe('defaultEntryDay', () => {
+  const MONDAY = '2026-08-03'
+
+  test.each([
+    ['today while its week is shown', '2026-08-05', '2026-08-05'],
+    ['today on a weekend too, because a worklog must not invent dates', '2026-08-09', '2026-08-09'],
+    ['the Friday of a past week', '2026-08-12', '2026-08-07'],
+    ['the Monday of a future week', '2026-07-30', '2026-08-03']
+  ])('is %s', (_what, today, expected) => {
+    expect(defaultEntryDay(MONDAY, today)).toBe(expected)
+  })
+})
+
+describe('loggedEntryMessage', () => {
+  const span = { durationMs: 45 * 60_000, issueKey: 'ABC-123' }
+
+  test('confirms a weekday entry in one short sentence', () => {
+    expect(loggedEntryMessage({ ...span, day: '2026-08-05' })).toBe('Logged 45m to ABC-123.')
+    expect(loggedEntryMessage({ ...span, issueKey: null, day: '2026-08-05' })).toBe('Logged 45m.')
+  })
+
+  test('says where a weekend entry went, because no board shows it', () => {
+    expect(loggedEntryMessage({ ...span, day: '2026-08-08' })).toContain('Saturday')
+  })
+})
+
+describe('formatAgentRuntime', () => {
+  const day = { localDate: '2026-08-05', minutes: 94, agents: 2, hasLowConfidence: false }
+
+  test('calls itself runtime, never worked time, and marks an estimate', () => {
+    expect(formatAgentRuntime(day)).toBe('2 agents · 1h 34m runtime')
+    expect(formatAgentRuntime({ ...day, agents: 1, hasLowConfidence: true })).toBe('1 agent · ~1h 34m runtime')
   })
 })

@@ -166,7 +166,8 @@ export function Sidebar() {
         </div>
       )}
 
-      {!collapsed && <SidebarTimer />}
+      {/* Time Tracking has the same timer in its own header. */}
+      {!collapsed && activeSectionId !== 'timeTracking' && <SidebarTimer />}
       {!collapsed && (
         <PanelResizer
           orientation="horizontal"

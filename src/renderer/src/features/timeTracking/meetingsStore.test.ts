@@ -18,17 +18,49 @@ beforeEach(() => {
   mocked.open.mockImplementation(async (day) => snapshot(day))
 })
 
-describe('meetings store day rollover', () => {
-  test('a late prior-day proposal response cannot replace today’s proposals', async () => {
+// Two Mondays.
+const WEEK = '2026-11-23'
+const NEXT_WEEK = '2026-11-30'
+const state = () => useMeetingsStore.getState()
+
+describe('the suggestions of a week', () => {
+  test('a late answer for another week cannot replace the shown one', async () => {
     let finishOld!: (rows: MeetingProposal[]) => void
-    mocked.listProposals.mockImplementation((day) => day === '2026-11-25'
-      ? new Promise((resolve) => { finishOld = resolve }) : Promise.resolve([proposal(day)]))
-    const old = useMeetingsStore.getState().load('2026-11-25')
-    await vi.waitFor(() => expect(finishOld).toBeTypeOf('function'))
-    const today = useMeetingsStore.getState().load('2026-11-26')
-    await today
-    finishOld([proposal('2026-11-25')])
+    mocked.listProposals.mockImplementation((week) => week === WEEK
+      ? new Promise((resolve) => { finishOld = resolve }) : Promise.resolve([proposal(week)]))
+    const old = state().loadProposals(WEEK)
+    await state().loadProposals(NEXT_WEEK)
+    finishOld([proposal(WEEK)])
     await old
-    expect(useMeetingsStore.getState().proposals.map((p) => p.day)).toEqual(['2026-11-26'])
+    expect(state().proposals.map((p) => p.day)).toEqual([NEXT_WEEK])
   })
+
+  test('an answered suggestion reads the shown week again, whatever day it was on', async () => {
+    mocked.listProposals.mockResolvedValue([proposal('2026-11-25')])
+    await state().loadProposals(WEEK)
+    mocked.listProposals.mockResolvedValue([])
+    await state().decline(proposal('2026-11-25'))
+    expect(mocked.decline).toHaveBeenCalledWith('microsoft365', '2026-11-25')
+    expect(mocked.listProposals.mock.calls).toEqual([[WEEK], [WEEK]])
+    expect(state().proposals).toEqual([])
+  })
+
+  test('a background sync puts its suggestions on an open board', async () => {
+    let changed!: () => void
+    mocked.onChanged.mockImplementation((cb) => { changed = cb; return () => {} })
+    state().subscribe()
+    mocked.listProposals.mockResolvedValue([])
+    await state().loadProposals(WEEK)
+    mocked.listProposals.mockResolvedValue([proposal('2026-11-24')])
+    changed()
+    await vi.waitFor(() => expect(state().proposals.map((p) => p.day)).toEqual(['2026-11-24']))
+  })
+})
+
+test('a failed refresh answers with its error and keeps the last meetings', async () => {
+  mocked.refresh.mockResolvedValue({ ...snapshot('2026-11-25'), error: 'permission required' })
+  expect(await state().refresh('2026-11-25')).toBe('permission required')
+  expect(state().loading).toBe(false)
+  mocked.refresh.mockResolvedValue(snapshot('2026-11-25'))
+  expect(await state().refresh('2026-11-25')).toBeNull()
 })

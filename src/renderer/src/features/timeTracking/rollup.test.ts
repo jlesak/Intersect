@@ -8,7 +8,7 @@ const MIN = 60_000
 const entry = (over: Partial<TimeEntry> = {}): TimeEntry => ({
   id: Math.random().toString(36).slice(2),
   source: 'manual',
-  ...{ sessionId: 's1', cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2 },
+  ...{ sessionId: 's1', measuredDay: '2026-07-06', cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2 },
   day: '2026-08-17',
   description: 'Work',
   issueKey: null,
@@ -27,6 +27,63 @@ const project = (over: Partial<Project> = {}): Project => ({
   adoRepositories: [],
   ...over
 })
+
+const group = (members: TimeEntry[], over: Partial<TimeEntry> = {}): TimeEntry => entry({
+  source: 'group', issueKey: null, description: 'Together', durationMs: totalMs(members),
+  members, ...over
+} as Partial<TimeEntry>)
+
+describe('a group in the rollups', () => {
+  const members = [
+    entry({ issueKey: 'PROJ-611', durationMs: 50 * MIN }),
+    entry({ issueKey: 'BETA-4', durationMs: 20 * MIN }),
+    entry({ issueKey: null, projectId: 'p2', durationMs: 10 * MIN })
+  ]
+  const projects = [
+    project({ id: 'p1', name: 'Alpha', jiraJql: 'project = PROJ' }),
+    project({ id: 'p2', name: 'Beta', sortOrder: 1, jiraJql: 'project = BETA' })
+  ]
+  const times = (rows: { label: string; totalMs: number }[]) =>
+    rows.map((row) => [row.label, row.totalMs / MIN])
+
+  test('with mixed issues counts under each member’s own issue and project', () => {
+    expect(times(rollupByIssue([group(members)])))
+      .toEqual([['PROJ-611', 50], ['BETA-4', 20], ['No issue', 10]])
+    expect(times(rollupByProject([group(members)], projects, [])))
+      .toEqual([['Alpha', 50], ['Beta', 30]])
+  })
+
+  test('with its own issue stays whole under it', () => {
+    const whole = group(members, { issueKey: 'BETA-4' })
+    expect(rollupByIssue([whole])).toMatchObject([{ key: 'BETA-4', totalMs: 80 * MIN, entries: 1 }])
+    expect(times(rollupByProject([whole], projects, []))).toEqual([['Beta', 80]])
+  })
+
+  test('with no issue anywhere stays whole under No issue', () => {
+    const plain = group([entry(), entry()])
+    expect(rollupByIssue([plain])).toMatchObject([{ key: NO_ISSUE_KEY, totalMs: 60 * MIN, entries: 1 }])
+  })
+
+  test('with a typed time is split in proportion to its members', () => {
+    expect(times(rollupByIssue([group(members, { durationMs: 160 * MIN })])))
+      .toEqual([['PROJ-611', 100], ['BETA-4', 40], ['No issue', 20]])
+  })
+
+  test.each([1, 7, 100, 101, 479])('the parts of a typed %i minutes add up exactly', (minutes) => {
+    const thirds = ['A-1', 'B-2', 'C-3'].map((issueKey) => entry({ issueKey, durationMs: 30 * MIN }))
+    const rows = rollupByIssue([group(thirds, { durationMs: minutes * MIN })])
+    expect(totalOf(rows)).toBe(minutes * MIN)
+    expect(rows.every((row) => row.totalMs > 0 && row.totalMs % MIN === 0)).toBe(true)
+  })
+
+  test('a typed time that is no whole minute still adds up to the millisecond', () => {
+    const typed = 100 * MIN + 12_345
+    expect(totalOf(rollupByIssue([group(members, { durationMs: typed })]))).toBe(typed)
+  })
+})
+
+const totalOf = (rows: { totalMs: number }[]): number =>
+  rows.reduce((sum, row) => sum + row.totalMs, 0)
 
 describe('rollupByIssue', () => {
   test('sums each issue and orders the heaviest first', () => {

@@ -818,6 +818,9 @@ export type JiraLoginResult = { ok: true } | { ok: false; message: string }
 // Time Tracking - see docs/specs/2026-07-06-time-tracking-design.md
 // ---------------------------------------------------------------------------
 
+/** The longest time one entry can be given. A running timer and a group's sum may pass it. */
+export const MAX_ENTRY_DURATION_MS = 24 * 60 * 60_000
+
 /** Where a worklog entry comes from: derived from a Claude Code session, or typed in by hand. */
 export const TIME_ENTRY_SOURCES = ['auto', 'manual', 'group'] as const
 export type TimeEntrySource = (typeof TIME_ENTRY_SOURCES)[number]
@@ -825,8 +828,9 @@ export type TimeEntrySource = (typeof TIME_ENTRY_SOURCES)[number]
 /**
  * One card on the weekly worklog board. An auto entry is derived from a past Claude Code session
  * (its id combines session id and day) with any user edits applied on top; a manual entry is a standalone
- * worklog the user typed in. `day` is the local calendar day in `yyyy-mm-dd` form; `issueKey` is
- * the Jira issue the time belongs to, or null for unattributed time (e.g. a meeting).
+ * worklog the user typed in. `day` is the local calendar day the card is shown on, in `yyyy-mm-dd`
+ * form; `issueKey` is the Jira issue the time belongs to, or null for unattributed time (e.g. a
+ * meeting).
  */
 interface TimeEntryFields {
   id: string
@@ -843,6 +847,8 @@ export type TimeEntry = TimeEntryFields & (
   | {
       source: 'auto'
       sessionId: string
+      /** The day the activity was measured. It keys the card and differs from `day` after a move. */
+      measuredDay: string
       cwd: string
       resumable: boolean
       isWork: boolean | null
@@ -852,10 +858,17 @@ export type TimeEntry = TimeEntryFields & (
     }
 )
 
+/** Names one card for a change. The `day` of an automatic card is its measured day. */
 export type TimeEntryRef =
   | { source: 'auto'; sessionId: string; day: string }
   | { source: 'manual'; id: string }
   | { source: 'group'; id: string }
+
+/** A card that is no group. */
+export type SingleEntryRef = Exclude<TimeEntryRef, { source: 'group' }>
+
+/** Where a restored card is on the board: its own id, or its group's when it went back into one. */
+export type RestoredEntry = Pick<TimeEntry, 'id' | 'day'>
 
 /** The fields a caller supplies to create a manual worklog entry; the id is set by the repo. */
 export type NewManualTimeEntry = Pick<TimeEntry, 'day' | 'description' | 'issueKey' | 'durationMs'> & { projectId?: string | null }

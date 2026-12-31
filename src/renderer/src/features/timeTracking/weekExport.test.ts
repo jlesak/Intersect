@@ -7,7 +7,7 @@ const MIN = 60_000
 const entry = (over: Partial<TimeEntry> = {}): TimeEntry => ({
   id: 'e1',
   source: 'manual',
-  ...{ sessionId: 's1', cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2 },
+  ...{ sessionId: 's1', measuredDay: '2026-07-06', cwd: '/work', resumable: true, isWork: null, workConfirmed: false, firstTimestamp: 1, lastTimestamp: 2 },
   day: '2026-08-17',
   description: 'Refactor validators',
   issueKey: 'PROJ-611',
@@ -100,4 +100,27 @@ test('a group exports once in text and CSV without its member rows', () => {
     '2026-08-17\tPROJ-611\tCombined\t1h 30m\nTotal\t\t\t1h 30m')
   expect(weekAsCsv([group])).toBe('Date,Issue,Description,Duration\n' +
     '2026-08-17,PROJ-611,Combined,1.50')
+})
+
+test('a group with mixed issues exports one row per issue, and the rows add up to its time', () => {
+  const members = [
+    entry({ id: 'a', description: 'First', issueKey: 'PROJ-611', durationMs: 30 * MIN }),
+    entry({ id: 'b', description: 'Call', issueKey: null, durationMs: 30 * MIN }),
+    entry({ id: 'c', description: 'Second', issueKey: 'PROJ-611', durationMs: 60 * MIN })]
+  const group: TimeEntry = { id: 'g', source: 'group', day: '2026-08-17',
+    description: 'Combined', issueKey: null, durationMs: 240 * MIN,
+    members: members as Exclude<TimeEntry, { source: 'group' }>[] }
+  expect(weekAsText([group])).toBe('Date\tIssue\tDescription\tDuration\n' +
+    '2026-08-17\tPROJ-611\tFirst; Second\t3h 0m\n2026-08-17\t\tCall\t1h 0m\nTotal\t\t\t4h 0m')
+  expect(weekAsCsv([group])).toBe('Date,Issue,Description,Duration\n' +
+    '2026-08-17,PROJ-611,First; Second,3.00\n2026-08-17,,Call,1.00')
+})
+
+test('a group without any issue exports once, under its own description', () => {
+  const members = [entry({ id: 'a', issueKey: null, projectId: 'p1', durationMs: 30 * MIN }),
+    entry({ id: 'b', issueKey: null, durationMs: 60 * MIN })]
+  const group: TimeEntry = { id: 'g', source: 'group', day: '2026-08-17',
+    description: 'Combined', issueKey: null, durationMs: 90 * MIN,
+    members: members as Exclude<TimeEntry, { source: 'group' }>[] }
+  expect(weekAsCsv([group])).toBe('Date,Issue,Description,Duration\n2026-08-17,,Combined,1.50')
 })

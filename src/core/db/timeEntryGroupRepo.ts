@@ -25,13 +25,20 @@ interface DbMember { entry_kind: 'auto' | 'manual'; entry_id: string }
 export interface TimeEntryGroupRepo {
   get(id: string): TimeEntryGroupRow | undefined
   hasMember(member: GroupMember): boolean
+  /** The group a card belongs to, if any. */
+  groupOf(member: GroupMember): TimeEntryGroupRow | undefined
   listByDays(days: string[]): TimeEntryGroupRow[]
   create(day: string, description: string, issueKey: string | null,
     members: GroupMember[]): TimeEntryGroupRow
   update(id: string, update: { description?: string; issueKey?: string | null;
     durationMs?: number }): TimeEntryGroupRow
+  /** Put the group on another day. The caller moves its members. */
+  move(id: string, day: string): void
   remove(id: string): void
+  addMember(id: string, member: GroupMember): void
   removeMember(member: GroupMember): void
+  /** Write a removed group back as the same row, with its members. */
+  restore(group: TimeEntryGroupRow): void
 }
 
 export function createTimeEntryGroupRepo(db: DatabaseSync, deps: RepoDeps): TimeEntryGroupRepo {
@@ -51,11 +58,29 @@ export function createTimeEntryGroupRepo(db: DatabaseSync, deps: RepoDeps): Time
     db.prepare('DELETE FROM time_entry_group_member WHERE group_id = ?').run(id)
     db.prepare('DELETE FROM time_entry_group WHERE id = ?').run(id)
   }
+  const groupIdOf = (member: GroupMember): string | undefined => {
+    const row = db.prepare(`SELECT group_id FROM time_entry_group_member
+      WHERE entry_kind = ? AND entry_id = ?`).get(member.source, member.id) as
+      { group_id: string } | undefined
+    return row?.group_id
+  }
+  const addMember = (id: string, member: GroupMember): void => {
+    db.prepare(`INSERT INTO time_entry_group_member
+      (group_id, entry_kind, entry_id) VALUES (?,?,?)`).run(id, member.source, member.id)
+  }
+  const restore = (group: TimeEntryGroupRow): void => {
+    db.prepare(`INSERT INTO time_entry_group
+      (id, day, description, issue_key, duration_override_ms, created_at)
+      VALUES (?,?,?,?,?,?)`).run(group.id, group.day, group.description, group.issueKey,
+      group.durationOverrideMs, group.createdAt)
+    for (const member of group.members) addMember(group.id, member)
+  }
   return {
     get,
-    hasMember(member) {
-      return !!db.prepare(`SELECT 1 FROM time_entry_group_member
-        WHERE entry_kind = ? AND entry_id = ?`).get(member.source, member.id)
+    hasMember: member => groupIdOf(member) !== undefined,
+    groupOf(member) {
+      const id = groupIdOf(member)
+      return id === undefined ? undefined : get(id)
     },
     listByDays(days) {
       if (!days.length) return []
@@ -65,12 +90,8 @@ export function createTimeEntryGroupRepo(db: DatabaseSync, deps: RepoDeps): Time
     },
     create(day, description, issueKey, members) {
       const id = deps.newId()
-      db.prepare(`INSERT INTO time_entry_group
-        (id, day, description, issue_key, duration_override_ms, created_at)
-        VALUES (?,?,?,?,NULL,?)`).run(id, day, description, issueKey, deps.now())
-      const insert = db.prepare(`INSERT INTO time_entry_group_member
-        (group_id, entry_kind, entry_id) VALUES (?,?,?)`)
-      for (const member of members) insert.run(id, member.source, member.id)
+      restore({ id, day, description, issueKey, durationOverrideMs: null, createdAt: deps.now(),
+        members })
       return get(id)!
     },
     update(id, update) {
@@ -83,17 +104,20 @@ export function createTimeEntryGroupRepo(db: DatabaseSync, deps: RepoDeps): Time
         .run(update.durationMs, id)
       return get(id)!
     },
+    move(id, day) {
+      db.prepare('UPDATE time_entry_group SET day = ? WHERE id = ?').run(day, id)
+    },
     remove,
+    addMember,
+    restore,
     removeMember(member) {
-      const row = db.prepare(`SELECT group_id FROM time_entry_group_member
-        WHERE entry_kind = ? AND entry_id = ?`).get(member.source, member.id) as
-        { group_id: string } | undefined
-      if (!row) return
+      const id = groupIdOf(member)
+      if (id === undefined) return
       db.prepare(`DELETE FROM time_entry_group_member WHERE entry_kind = ? AND entry_id = ?`)
         .run(member.source, member.id)
       const left = db.prepare('SELECT count(*) AS n FROM time_entry_group_member WHERE group_id = ?')
-        .get(row.group_id) as { n: number }
-      if (left.n < 2) remove(row.group_id)
+        .get(id) as { n: number }
+      if (left.n < 2) remove(id)
     }
   }
 }

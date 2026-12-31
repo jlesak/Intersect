@@ -4,6 +4,7 @@ import type { TimeSessionDayRepo } from '../db/timeSessionDayRepo'
 import type { SessionIndex } from '../sessions/sessionIndex'
 import { activityByDay, trackingDayKey } from './dayActivity'
 import { insideAppData } from './exclusions'
+import { branchOfDay } from './issueKey'
 import { autoDescription } from './worklogDescription'
 
 export const SNAPSHOT_INTERVAL_MS = 600_000
@@ -44,11 +45,12 @@ export function createSessionSnapshots(deps: SessionSnapshotDeps) {
       let changed = settings !== lastSettings
       deps.atomically(() => {
         if (!deps.state.get(TRACKING_ZONE_KEY)) deps.state.set(TRACKING_ZONE_KEY, zone)
-        for (const { summary, timestamps } of observed) {
+        for (const { summary, timestamps, branches } of observed) {
           if (insideAppData(summary.cwd, deps.userDataDir)) continue
           for (const day of activityByDay(timestamps, dayKey)) {
             changed = deps.snapshots.upsert({ ...day, sessionId: summary.id, title: summary.title,
-              cwd: summary.cwd, gitBranch: summary.gitBranch, autoDescription: autoDescription(summary)
+              cwd: summary.cwd, gitBranch: branchOfDay(branches, day.day, dayKey),
+              autoDescription: autoDescription(summary)
             }) || changed
           }
           if (summary.lastTimestamp > 0) {

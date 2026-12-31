@@ -27,7 +27,7 @@ import { useCommandPaletteStore } from './features/commandPalette'
 import { useMyWorkStore } from './features/myWork'
 import { useOneOnOneStore } from './features/oneOnOne'
 import { usePrInboxStore } from './features/prInbox'
-import { useTimeTrackingStore } from './features/timeTracking'
+import { useMeetingsStore, useTimeTrackingStore } from './features/timeTracking'
 import { useTodoStore } from './features/todo'
 import { useUsageStore } from './features/usage'
 import { SETTINGS_SECTION_ID } from './features/settings'
@@ -136,6 +136,8 @@ if (!safeMode) {
   void useTimeTrackingStore.getState().loadTimer()
   const unsubscribeTimeTracking = useTimeTrackingStore.getState().subscribe()
   window.addEventListener('beforeunload', unsubscribeTimeTracking, { once: true })
+  const unsubscribeMeetings = useMeetingsStore.getState().subscribe()
+  window.addEventListener('beforeunload', unsubscribeMeetings, { once: true })
   // The sidebar's dragged sizes. Safe mode keeps the defaults: a sidebar dragged to something
   // unusable is exactly the kind of state it exists to escape.
   void useSidebarLayoutStore.getState().hydrate()

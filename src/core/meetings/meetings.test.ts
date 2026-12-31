@@ -18,11 +18,12 @@ function setup(fetch = vi.fn<(day: string) => Promise<unknown>>(async () => [raw
   const state = createAppStateRepo(db)
   const deps = makeTestDeps()
   const proposals = createMeetingProposals(db, createManualTimeEntryRepo(db, deps), deps.now)
+  const changed = vi.fn()
   const service = createMeetings({ state, proposals, routing: () => DEFAULT_MEETING_ROUTING,
-    fetch, now: () => Date.parse('2026-11-25T10:00:00+01:00'),
+    fetch, changed, now: () => Date.parse('2026-11-25T10:00:00+01:00'),
     atomically: (fn) => { db.exec('BEGIN'); try { const result = fn(); db.exec('COMMIT'); return result } catch (error) { db.exec('ROLLBACK'); throw error } }
   })
-  return { db, state, proposals, service, fetch }
+  return { db, state, proposals, service, fetch, changed }
 }
 
 describe('calendar report validation', () => {
@@ -54,6 +55,27 @@ describe('shared meetings cache', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
     await service.refresh(DAY)
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  test('every synced day is announced, a failed one is not', async () => {
+    const { service, fetch, changed } = setup()
+    await service.open(DAY)
+    await service.open(DAY)
+    expect(changed).toHaveBeenCalledTimes(1)
+    fetch.mockRejectedValueOnce(new Error('permission required'))
+    await service.refresh(DAY)
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  test('the working week before today stays cached and routable', async () => {
+    const days = ['2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22',
+      '2026-11-23', '2026-11-24', DAY]
+    const { service, proposals } = setup(vi.fn(async (day: string) => [raw({ id: `event-${day}`,
+      start: `${day}T09:00:00+01:00`, end: `${day}T09:30:00+01:00` })]))
+    for (const day of days) await service.refresh(day)
+    expect(days.filter(day => service.get(day).syncedAt === null)).toEqual([])
+    service.rerouteCached({ rules: [], defaultTarget: { kind: 'issue', issueKey: 'APP-17' } })
+    expect(proposals.list(days[0])).toMatchObject([{ issueKey: 'APP-17' }])
   })
 
   test('a failed refresh preserves dated same-day cache and never shows yesterday as today', async () => {

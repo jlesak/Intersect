@@ -2963,358 +2963,327 @@
 }
 
 /* ---------------- Time Tracking: weekly worklog board ---------------- */
+/*
+ * This module alone wears neutral greys instead of the app's slate: an owner decision recorded in
+ * docs/agents/product.md. The palette is scoped to the module root by re-pointing the theme's own
+ * variables, so the shared controls inside follow without a rule of their own, and nothing outside
+ * the root can pick it up. Colour is left for state: a running timer and an error.
+ */
+.ix-tt-shell {
+  background: var(--panel);
+  padding: 6px 6px 6px 0;
+}
 .ix-tt {
+  --bg: #0a0a0a;
+  --panel: #171717;
+  --panel-2: #262626;
+  --panel-3: #404040;
+  --border: rgb(255 255 255 / 0.07);
+  --border-strong: rgb(255 255 255 / 0.15);
+  --text: #f0f0f0;
+  --text-dim: #acacac;
+  --text-faint: #acacac;
+  --accent: #e5e5e5;
+  --accent-hover: #ffffff;
+  --accent-soft: rgb(255 255 255 / 0.07);
+  --accent-contrast: #171717;
+  --danger: #ff6568;
+  --danger-soft: rgb(255 101 104 / 0.12);
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 10px;
+  --ix-tt-ring: #737373;
+  --ix-tt-float: 0 4px 14px rgb(0 0 0 / 0.45);
+
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* Every measure below answers to the module's own width: the sidebar can be dragged. */
+  container: ix-tt / inline-size;
+  /* What floats over the board stays inside the module. */
+  position: relative;
+  /* Clipped rather than hidden: a hidden box still scrolls when something inside takes the focus. */
+  overflow: clip;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
 }
+.ix-tt :focus-visible {
+  outline: 2px solid var(--ix-tt-ring);
+  outline-offset: 1px;
+}
+/* Read out, never drawn. */
+.ix-tt__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- header: the shown week, then the line that logs an entry beside the timer --- */
 .ix-tt__topbar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 14px;
+}
+.ix-tt__bar {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-  flex: none;
-}
-.ix-tt__title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-  margin-right: auto;
+  gap: 12px;
+  min-width: 0;
 }
 .ix-tt__nav {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
+  margin: 0 auto 0 -6px;
+}
+.ix-tt__nav .ix-btn {
+  height: 28px;
+  margin-left: 8px;
 }
 .ix-tt__range {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-dim);
-  white-space: nowrap;
-}
-.ix-tt__total {
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--accent);
-  font-weight: 700;
+  padding: 0 4px;
+  font-size: 14px;
+  font-weight: 600;
   white-space: nowrap;
 }
 .ix-tt__error {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 20px;
-  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  padding: 0 16px 12px;
   color: var(--danger);
-  font-size: 12.5px;
+}
+.ix-tt__error .ix-btn {
   flex: none;
+  height: 28px;
 }
 
-.ix-tt__board {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(200px, 1fr);
-  gap: 1px;
-  background: var(--border);
-}
-.ix-tt__day {
+/* One control: the day an entry goes to, and the line that describes it. */
+.ix-tt-compose {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
   display: flex;
-  flex-direction: column;
-  background: var(--bg);
-  min-height: 0;
+  align-items: center;
+  height: 36px;
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  transition: border-color var(--dur) var(--ease);
 }
-.ix-tt__day--today {
-  background: var(--panel-2);
+.ix-tt-compose:focus-within {
+  border-color: var(--ix-tt-ring);
+  box-shadow: 0 0 0 2px rgb(115 115 115 / 0.35);
 }
-.ix-tt__day-head {
-  padding: 12px 14px 10px;
-  border-bottom: 1px solid var(--border);
+.ix-tt-compose--invalid,
+.ix-tt-compose--invalid:focus-within {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--danger-soft);
+}
+.ix-tt-compose__day {
+  position: relative;
   flex: none;
+  align-self: stretch;
+  display: flex;
+  margin: 3px 0 3px 3px;
+}
+.ix-tt-compose__day svg {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+.ix-tt-compose__day select {
+  appearance: none;
+  field-sizing: content;
+  padding: 0 26px 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+.ix-tt-compose__day select:hover {
+  background: var(--panel-3);
+}
+/* Any day but today stands out: it is easy to forget that the line is aimed at it. */
+.ix-tt-compose__day--other select,
+.ix-tt-compose__day--other select:hover {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.ix-tt-compose__day--other svg {
+  color: var(--accent-contrast);
+}
+.ix-tt-compose__line {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+}
+.ix-tt .ix-tt-compose__line:focus-visible {
+  outline: none;
+}
+.ix-tt-compose__line::placeholder {
+  color: var(--text-dim);
+}
+/* Floats, so a rejected line does not move the board under the pointer. */
+.ix-tt-compose__error {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  padding: 6px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--ix-tt-float);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+/* The header's own timer. The Dashboard and the sidebar keep the shared look further down. */
+.ix-tt .ix-timer {
+  flex: none;
+  gap: 8px;
+  height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.ix-tt .ix-timer--idle {
+  padding: 0 12px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.ix-tt .ix-timer--idle:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.ix-tt .ix-timer--running {
+  flex: 0 1 340px;
+  padding: 0 4px 0 12px;
   background: var(--panel);
 }
-.ix-tt__day-name {
+.ix-tt .ix-timer--running::before {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-done);
+}
+.ix-tt .ix-timer__elapsed {
+  font-family: var(--font-ui);
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
-.ix-tt__day-badge {
-  color: var(--accent);
-  font-size: 10px;
-  font-family: var(--font-mono);
-  margin-left: 6px;
+.ix-tt .ix-timer__label {
+  flex: 1 1 0;
+  height: 26px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 13px;
 }
-.ix-tt__day-date {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-faint);
-  margin-top: 1px;
-}
-.ix-tt__day-total {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  color: var(--accent);
-  margin-top: 5px;
-  font-weight: 700;
-}
-/*
- * Agent-runtime supporting figure under a day header. Deliberately quiet (faint text, dashed
- * top border, no card chrome) so it reads as context, never as a worklog EntryCard.
- */
-.ix-tt__day-runtime {
-  padding: 5px 14px 6px;
-  font-size: 10.5px;
-  color: var(--text-faint);
-  border-bottom: 1px dashed var(--border);
-  flex: none;
-}
-.ix-tt__day-runtime-approx {
-  font-family: var(--font-mono);
-  color: var(--text-faint);
-  opacity: 0.85;
-}
-.ix-tt__day-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ix-tt-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 9px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-.ix-tt-card:hover {
+.ix-tt .ix-timer__label:hover {
   border-color: var(--border-strong);
 }
-.ix-tt-card--selected {
-  border-color: var(--accent);
-  background: var(--panel-2);
-}
-.ix-tt__group-by-issue {
-  margin-top: 6px;
-  padding: 2px 0;
-  font-size: 10px;
-  text-align: left;
-}
-.ix-tt-card__members {
-  border-top: 1px solid var(--border);
-  padding-top: 5px;
-}
-.ix-tt-card__member {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10px;
-  color: var(--text-dim);
-}
-.ix-tt-card__member span {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ix-tt-card:hover .ix-tt-card__actions,
-.ix-tt-card:focus-within .ix-tt-card__actions {
-  opacity: 1;
-}
-.ix-tt-card__top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.ix-tt-card__source {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 3px;
-  color: var(--text-faint);
-}
-.ix-tt-card__nonwork {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--panel-3);
-  color: var(--text-dim);
-  font-size: 10px;
-}
-/* The issue key is an input styled as the chip, editable in place on every card. Its hover/focus
-   background echoes .ix-tt-card__dur; the placeholder is the italic "no issue" state. */
-.ix-tt-card__key {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--text-dim);
-  background: var(--panel-3);
-  border: none;
-  padding: 1px 5px;
-  border-radius: 4px;
-  width: 96px;
-  min-width: 0;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-.ix-tt-card__key:hover,
-.ix-tt-card__key:focus {
-  background: var(--panel-2);
-  color: var(--text);
+.ix-tt .ix-timer__label:focus {
+  border-color: var(--ix-tt-ring);
+  background: var(--bg);
   outline: none;
 }
-.ix-tt-card__key::placeholder {
-  color: var(--text-faint);
-  font-style: italic;
-  font-weight: 400;
+.ix-tt .ix-timer__label::placeholder {
+  color: var(--text-dim);
 }
-.ix-tt-card__actions {
-  margin-left: auto;
-  display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity var(--dur) var(--ease);
-}
-/* The description is an input styled as the card's body line, editable in place on every card.
-   Its hover/focus background echoes .ix-tt-card__dur. */
-.ix-tt-card__title {
-  font-size: 12px;
-  color: var(--text);
-  line-height: 1.35;
-  background: transparent;
-  border: none;
-  width: 100%;
-  padding: 1px 4px;
-  border-radius: 4px;
-}
-.ix-tt-card__title:hover,
-.ix-tt-card__title:focus {
-  background: var(--panel-2);
-  outline: none;
-}
-.ix-tt-card__bottom {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.ix-tt-card__dur {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text);
-  font-weight: 700;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  padding: 1px 4px;
-  width: 64px;
-}
-.ix-tt-card__dur:hover,
-.ix-tt-card__dur:focus {
-  background: var(--panel-2);
-  outline: none;
-}
-
-.ix-tt__add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  height: 30px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-faint);
-  cursor: pointer;
-  font-size: 11.5px;
+.ix-tt .ix-timer--running .ix-timer__action {
   flex: none;
-  margin-top: 2px;
-  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
-}
-.ix-tt__add:hover {
-  color: var(--text);
-  border-color: var(--accent);
-}
-
-.ix-tt-form {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 9px;
-  background: var(--panel-2);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-sm);
-}
-.ix-tt-form__row {
-  display: flex;
-  gap: 6px;
-}
-.ix-tt-form__row .ix-input {
-  font-size: 11.5px;
+  display: grid;
+  place-items: center;
+  width: 28px;
   height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  cursor: pointer;
 }
-.ix-tt-form__error {
-  color: var(--danger);
-  font-size: 11px;
-}
-.ix-tt-form__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 2px;
-}
-.ix-tt-form__actions .ix-btn {
-  height: 26px;
-  padding: 0 9px;
+.ix-tt .ix-timer--running .ix-timer__action:hover {
+  background: var(--accent-hover);
 }
 
-/* ---------------- time tracking: the weekly summary and export strip ---------------- */
-/* The header is always on screen, collapsed panel or not: it carries the timesheet export. */
-.ix-tt-summary {
-  flex: none;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-}
+/* --- the week's total, its breakdown and the timesheet export --- */
 .ix-tt-summary__head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 20px;
+  gap: 2px;
 }
 .ix-tt-summary__toggle {
   display: flex;
   align-items: center;
   gap: 6px;
-  border: 0;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text);
+  color: var(--text-dim);
+  font: inherit;
   cursor: pointer;
-  font-size: 12px;
+  transition: background var(--dur) var(--ease);
+}
+.ix-tt-summary__toggle:hover {
+  background: var(--panel-2);
+}
+.ix-tt-summary__toggle svg {
+  transition: transform var(--dur) var(--ease);
+}
+.ix-tt-summary__toggle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.ix-tt-summary__head .ix-tt-summary__csv {
+  width: auto;
+  padding: 0 6px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 0;
 }
-.ix-tt-summary__count {
-  font-size: 11.5px;
-  color: var(--text-faint);
-  margin-right: auto;
+.ix-tt__total {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
 }
-.ix-tt-summary__head .ix-btn {
-  height: 24px;
-  padding: 0 9px;
-  font-size: 11.5px;
+.ix-tt__total span {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+.ix-tt-summary {
+  flex: none;
+  border-block: 1px solid var(--border);
 }
 /* Two independent rollups side by side; each scrolls on its own so a long week cannot push the
    board off the screen. The height cap belongs on the columns rather than on the grid that holds
@@ -3325,58 +3294,537 @@
 .ix-tt-summary__body {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  background: var(--border);
-  border-top: 1px solid var(--border);
 }
 .ix-tt-summary__group {
-  background: var(--bg);
-  padding: 8px 20px 10px;
-  max-height: 240px;
+  max-height: min(220px, 28vh);
   overflow: auto;
+  padding: 12px 16px;
+}
+.ix-tt-summary__group + .ix-tt-summary__group {
+  border-left: 1px solid var(--border);
 }
 .ix-tt-summary__group-head {
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin-bottom: 5px;
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-dim);
 }
 .ix-tt-summary__row {
   display: grid;
-  grid-template-columns: 1fr auto auto;
+  grid-template-columns: 1fr auto 64px;
   align-items: baseline;
-  gap: 10px;
-  padding: 2px 0;
-  font-size: 12px;
+  gap: 12px;
+  padding: 3px 0;
 }
 .ix-tt-summary__label {
-  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The bucket that holds whatever nothing else claimed, in the same italic treatment the cards
-   use for an entry with no issue. */
+/* The bucket that holds whatever nothing else claimed. */
 .ix-tt-summary__label--catch-all {
-  font-style: italic;
-  color: var(--text-faint);
+  color: var(--text-dim);
 }
 .ix-tt-summary__entries {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-faint);
-  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--text-dim);
 }
 .ix-tt-summary__total {
+  font-weight: 600;
+  text-align: right;
+}
+.ix-tt-summary__empty {
+  color: var(--text-dim);
+}
+
+/* --- the board: five equal days that always fit, in one scroller with their headers pinned --- */
+.ix-tt__board {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  /* Five days fit at the smallest window. Only a sidebar dragged very wide makes them scroll. */
+  grid-template-columns: repeat(5, minmax(112px, 1fr));
+  gap: 4px;
+  padding: 0 8px;
+  /* Whatever takes the focus or scrolls itself into view clears the pinned day headers. */
+  scroll-padding: 96px 0 16px;
+}
+.ix-tt__day {
+  container: ix-tt-day / inline-size;
+  min-width: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.ix-tt__day-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 8px 4px;
+  background: var(--bg);
+  border-top: 2px solid transparent;
+}
+.ix-tt__day--today .ix-tt__day-head {
+  border-top-color: var(--text);
+}
+/* Where the entry line is about to log to, shown only while someone is typing in it. */
+.ix-tt:has(.ix-tt-compose:focus-within) .ix-tt__day--target .ix-tt__day-head {
+  background: var(--panel-2);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+.ix-tt__day-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+}
+.ix-tt__day-line .ix-iconbtn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+.ix-tt__day-name {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.ix-tt__day--today .ix-tt__day-name {
+  color: var(--text);
+}
+.ix-tt__day-date {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.ix-tt__day-total {
+  margin-right: auto;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+}
+.ix-tt__day-total--none {
+  font-weight: 400;
+  color: var(--text-dim);
+}
+.ix-tt__selection {
+  display: flex;
+  gap: 2px;
+}
+.ix-tt__day-line .ix-tt__group {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.ix-tt__day-line .ix-tt__group:hover {
+  background: var(--accent-hover);
+}
+.ix-tt__day-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* The top gap holds the first card's action bar, which floats above its edge. */
+  padding: 18px 0 16px;
+}
+/*
+ * Agent-runtime supporting figure under a day's cards. Quiet, and with no card chrome, so it reads
+ * as context and never as a worklog EntryCard.
+ */
+.ix-tt .ix-tt__day-runtime {
+  padding: 2px 11px;
+  font-size: 12px;
+}
+
+/* --- a card: what it was, then the issue and the time --- */
+.ix-tt-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.ix-tt-card:hover {
+  background: var(--panel-2);
+}
+.ix-tt-card--selected {
+  border-color: var(--accent);
+}
+.ix-tt-card--landed {
+  animation: ix-tt-land 1.2s var(--ease);
+}
+@keyframes ix-tt-land {
+  from {
+    background: var(--panel-3);
+  }
+}
+.ix-tt-card__head,
+.ix-tt-card__foot {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.ix-tt-card__head {
+  gap: 6px;
+}
+/* The issue and the time share a line while both fit whole, and stack when they do not: a cut
+   issue key or a cut figure is worse than a taller card. */
+.ix-tt-card__foot {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+/* The three fields read as text until pointed at. Their padding hangs outside the text line, so
+   the box that appears around a value does not move it. */
+.ix-tt-card__title,
+.ix-tt-card__key,
+.ix-tt-card__dur {
+  min-width: 0;
+  min-height: 24px;
+  max-width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+.ix-tt-card__title {
+  flex: 1;
+  text-overflow: ellipsis;
+}
+.ix-tt-card__key {
+  field-sizing: content;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-dim);
+}
+.ix-tt-card__key::placeholder {
+  font-family: var(--font-ui);
+  color: var(--text-dim);
+}
+.ix-tt-card__dur {
+  field-sizing: content;
+  margin-left: auto;
+  font-weight: 600;
+  text-align: right;
+}
+.ix-tt-card__title:hover,
+.ix-tt-card__key:hover,
+.ix-tt-card__dur:hover {
+  border-color: var(--border-strong);
+}
+.ix-tt-card__title:focus,
+.ix-tt-card__key:focus,
+.ix-tt-card__dur:focus {
+  border-color: var(--ix-tt-ring);
+  background: var(--bg);
+  color: var(--text);
+  outline: none;
+}
+.ix-tt-card__dur[aria-invalid='true'] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.ix-tt-card__error {
+  color: var(--danger);
+  font-size: 12px;
+}
+.ix-tt-card__project,
+.ix-tt-card__nonwork {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.ix-tt-card__check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--ix-tt-ring);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent-contrast);
+  cursor: pointer;
+}
+/* A near miss on the small box still hits it instead of opening the title beside it. */
+.ix-tt-card__check::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.ix-tt-card__check[aria-checked='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.ix-tt-card__head .ix-tt-card__toggle {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: -6px;
+  border-radius: 6px;
+}
+
+/* Floats over the card's top edge, into the gap above it, so it covers no text of any card. */
+.ix-tt-card__actions {
+  position: absolute;
+  z-index: 1;
+  top: -19px;
+  right: 6px;
+  display: flex;
+  gap: 1px;
+  padding: 1px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  box-shadow: var(--ix-tt-float);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease);
+}
+.ix-tt-card:hover .ix-tt-card__actions,
+.ix-tt-card:focus-within .ix-tt-card__actions,
+.ix-tt-card__actions--open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ix-tt-card__actions .ix-iconbtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+}
+.ix-tt-card__actions .ix-tt-card__delete:not(:first-child) {
+  margin-left: 6px;
+}
+.ix-tt-card__actions .ix-tt-card__delete:hover {
+  color: var(--danger);
+}
+
+.ix-tt-card__members {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0 0 0 8px;
+  border-left: 1px solid var(--border-strong);
+  list-style: none;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+/* A member reads like its card did: what it was, then its issue and its time. With no issue of its
+   own to show, the time moves up beside the description. */
+.ix-tt-card__member {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+  padding: 2px 0;
+}
+.ix-tt-card__member-label {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ix-tt-card__member:has(.ix-tt-card__member-key) .ix-tt-card__member-label {
+  flex-basis: 100%;
+}
+.ix-tt-card__member-key {
+  font-family: var(--font-mono);
+}
+.ix-tt-card__member-dur {
+  flex: none;
+  margin-left: auto;
+}
+/* Takes the place of the figure it would delete, so the row stays one line at any width. */
+.ix-tt-card__member .ix-iconbtn {
+  position: absolute;
+  right: -4px;
+  bottom: -1px;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+}
+.ix-tt-card__member:hover .ix-iconbtn,
+.ix-tt-card__member .ix-iconbtn:focus-visible {
+  opacity: 1;
+}
+.ix-tt-card__member:hover .ix-tt-card__member-dur,
+.ix-tt-card__member:has(.ix-iconbtn:focus-visible) .ix-tt-card__member-dur {
+  visibility: hidden;
+}
+
+/* --- a meeting that could become an entry: outlined, because it is not one yet --- */
+.ix-tt-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+}
+.ix-tt-proposal__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ix-tt-proposal__title svg {
+  flex: none;
+  color: var(--text-dim);
+}
+.ix-tt-proposal__title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ix-tt-proposal__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.ix-tt-proposal__target {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.ix-tt-proposal__actions {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.ix-tt-proposal__actions .ix-iconbtn {
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+}
+.ix-tt-proposal__actions .ix-tt-proposal__accept {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.ix-tt-proposal__actions .ix-tt-proposal__accept:hover {
+  background: var(--panel-3);
+}
+.ix-tt .ix-tt-proposal__all {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 8px;
+  color: var(--text-dim);
+}
+.ix-tt .ix-tt-proposal__all:hover {
+  color: var(--text);
+}
+
+/* --- a deleted card can come back: floats over the board, so nothing moves when it shows --- */
+.ix-tt-deleted {
+  position: absolute;
+  inset: auto 0 16px;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  /* The strip beside the note belongs to the cards under it. */
+  pointer-events: none;
+}
+.ix-tt-deleted__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  box-shadow: var(--ix-tt-float);
+  pointer-events: auto;
+  animation: ix-fade var(--dur) var(--ease);
+}
+.ix-tt-deleted__note .ix-btn {
+  height: 28px;
+}
+
+/* Room to spare: let the days breathe. */
+@container ix-tt (min-width: 960px) {
+  .ix-tt__topbar {
+    padding: 16px 24px 18px;
+  }
+  .ix-tt__error {
+    padding-inline: 24px;
+  }
+  .ix-tt-summary__group {
+    padding-inline: 24px;
+  }
+  .ix-tt__board {
+    gap: 12px;
+    padding: 0 16px;
+  }
+}
+/* A sidebar dragged very wide: the header takes more lines before it loses a control. */
+@container ix-tt (max-width: 520px) {
+  .ix-tt__bar {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .ix-tt-compose,
+  .ix-tt .ix-timer--running {
+    flex: 1 1 260px;
+  }
+}
+/* A narrow day: three letters name it, and the date keeps its place. Beside the total there is
+   room for one action; Escape still clears the selection, and so does each checkbox. */
+@container ix-tt-day (max-width: 168px) {
+  .ix-tt__day-name span,
+  .ix-tt__group + .ix-iconbtn {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ix-tt *,
+  .ix-tt *::before {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* The sidebar's side of the module, in the sidebar's own colours: the shown week by issue. The
+   list scrolls inside what the slot leaves it, over a floor of four rows, so a week of many issues
+   never pushes the panels below it off a short window. */
+.ix-tt-issues__head {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.ix-tt-issues {
+  flex: 1 1 0px;
+  min-height: 104px;
+  margin: 0;
+  list-style: none;
+}
+.ix-tt-issues__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
-.ix-tt-summary__empty {
-  font-size: 11.5px;
-  color: var(--text-faint);
+.ix-tt-issues__row span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+.ix-tt-issues__row span:last-child {
+  flex: none;
 }
 
 /* ---------------- TODO list ---------------- */
@@ -5384,14 +5832,6 @@
   /* Tabular figures keep the span from jittering as its digits change each second. */
   font-variant-numeric: tabular-nums;
 }
-.ix-timer__what {
-  font-size: 12px;
-  color: var(--text-faint);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* What the running span is for, editable in place. Shorter than a form input because it sits on one
    line with the elapsed figure and Stop; it takes the slack where a surface has any (the Dashboard
    zone) and shrinks to fit where it does not (the section topbar). */
@@ -5915,15 +6355,6 @@ body.ix-resizing--vertical * {
 .ix-dash-meetings__row { cursor: default; gap: 10px; }
 .ix-dash-meetings__row .ix-dash-row__age { white-space: nowrap; }
 .ix-dash-meetings__error { color: var(--danger); font-size: 12px; padding: 4px 0; }
-
-.ix-tt-proposal { padding: 8px 9px; border: 1px dashed var(--accent);
-  background: var(--accent-soft); border-radius: var(--radius-sm); }
-.ix-tt-proposal__label { color: var(--accent); font-size: 10px; font-family: var(--font-mono); }
-.ix-tt-proposal__title { font-size: 12px; color: var(--text); margin-top: 4px; }
-.ix-tt-proposal__target, .ix-tt-card__project { color: var(--text-dim); font-size: 10.5px; }
-.ix-tt-proposal__actions, .ix-tt-proposal__all { display: flex; align-items: center;
-  justify-content: space-between; gap: 6px; margin-top: 6px; }
-.ix-tt-proposal__all { color: var(--text-dim); font-size: 11px; }
 
 .ix-meeting-rules { border-top: 1px solid var(--border); margin-top: 20px; padding-top: 12px; }
 .ix-meeting-rules h3 { font-size: 14px; margin: 0 0 4px; }
