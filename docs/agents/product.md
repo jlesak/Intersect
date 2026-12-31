@@ -38,6 +38,8 @@ system status.
 ## Time tracking
 
 - Fully native. The Toggl integration was removed and stays removed.
+- This module alone looks like Orca: neutral greys and generous spacing, scoped to `.ix-tt`, in
+  place of the slate palette, "Functionality over form" and dense UI. Everything else here applies.
 - The week is Monday to Friday, with no weekend columns.
 - Overlapping parallel sessions are not flattened into one timeline.
 - A duration is capped to the session's active, non-suspended time.

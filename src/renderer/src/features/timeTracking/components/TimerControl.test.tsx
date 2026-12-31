@@ -269,3 +269,125 @@ describe('TimerControl', () => {
     expect(labelField().value).toBe('Code review')
   })
 })
+
+/** The Time Tracking header's own look at the same timer: icons, and one line that carries the key. */
+test('a label that was never saved does not carry over to the next timer', async () => {
+  vi.resetAllMocks()
+  mocked.updateTimer.mockRejectedValue(new Error('locked'))
+  useTimeTrackingStore.setState({ timer: { ...TIMER, description: '' } })
+  await act(async () => {
+    render(<TimerControl />)
+  })
+  await typeLabel('Old work')
+  await blurLabel()
+  expect(labelField().value).toBe('Old work')
+  act(() => useTimeTrackingStore.setState({ timer: null }))
+  act(() => useTimeTrackingStore.setState({ timer: { ...TIMER, description: '', startedAt: TIMER.startedAt + 1 } }))
+  expect(labelField().value).toBe('')
+  useTimeTrackingStore.setState({ timer: null })
+})
+
+describe('TimerControl on the board', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    mocked.getWeek.mockResolvedValue([])
+    mocked.getTimer.mockResolvedValue(null)
+    useTimeTrackingStore.setState({ timer: null })
+  })
+
+  afterEach(() => {
+    useTimeTrackingStore.setState({ timer: null })
+  })
+
+  const mount = async (): Promise<void> => {
+    await act(async () => {
+      render(<TimerControl variant="board" />)
+    })
+  }
+  const actionName = (): string | null | undefined =>
+    document.querySelector('.ix-timer__action')?.getAttribute('aria-label')
+
+  test('names its icon-only buttons Start and Stop', async () => {
+    await mount()
+    expect(actionName()).toBe('Start')
+    await act(async () => useTimeTrackingStore.setState({ timer: TIMER }))
+    expect(actionName()).toBe('Stop')
+  })
+
+  test('shows the issue key and the label as one line', async () => {
+    useTimeTrackingStore.setState({ timer: TIMER })
+    await mount()
+    expect(labelField().value).toBe('PROJ-611 Refactor validators')
+    expect(document.querySelector('.ix-timer__what')).toBeNull()
+  })
+
+  test('a key typed at the head of the line becomes the issue of the span', async () => {
+    useTimeTrackingStore.setState({ timer: { ...TIMER, description: '', issueKey: null } })
+    mocked.updateTimer.mockResolvedValue({ ...TIMER, description: 'code review', issueKey: 'ABC-123' })
+    await mount()
+    await typeLabel('abc-123 code review')
+    await pressLabel('Enter')
+    expect(mocked.updateTimer).toHaveBeenCalledWith('code review', 'ABC-123')
+    expect(labelField().value).toBe('ABC-123 code review')
+  })
+
+  test('a key typed on the Dashboard is saved as the issue once the board handles the label', async () => {
+    useTimeTrackingStore.setState({ timer: { ...TIMER, description: 'ABC-9 from dash', issueKey: null } })
+    mocked.updateTimer.mockImplementation(async (description, issueKey) => ({ ...TIMER, description, issueKey }))
+    mocked.stopTimer.mockResolvedValue(null)
+    await mount()
+    await clickAction()
+    expect(mocked.updateTimer).toHaveBeenCalledWith('from dash', 'ABC-9')
+    expect(mocked.stopTimer).toHaveBeenCalledOnce()
+  })
+
+  test('removing the key from the line removes it from the span', async () => {
+    useTimeTrackingStore.setState({ timer: TIMER })
+    mocked.updateTimer.mockResolvedValue({ ...TIMER, issueKey: null })
+    await mount()
+    await typeLabel('Refactor validators')
+    await blurLabel()
+    expect(mocked.updateTimer).toHaveBeenCalledWith('Refactor validators', null)
+  })
+
+  test('leaving the line untouched is not an edit', async () => {
+    useTimeTrackingStore.setState({ timer: TIMER })
+    await mount()
+    await blurLabel()
+    expect(mocked.updateTimer).not.toHaveBeenCalled()
+  })
+
+  test('stopping hands the keyboard to Start', async () => {
+    useTimeTrackingStore.setState({ timer: TIMER })
+    mocked.stopTimer.mockResolvedValue(null)
+    await mount()
+    await clickAction()
+    expect(actionName()).toBe('Start')
+    expect(document.activeElement).toBe(document.querySelector('.ix-timer__action'))
+  })
+
+  test('a slow stop does not take the keyboard from a field the user has moved on to', async () => {
+    useTimeTrackingStore.setState({ timer: TIMER })
+    mocked.stopTimer.mockResolvedValue(null)
+    let answer!: (entries: []) => void
+    mocked.getWeek.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    await mount()
+    await clickAction()
+    const elsewhere = document.body.appendChild(document.createElement('input'))
+    elsewhere.focus()
+    await act(async () => answer([]))
+    expect(actionName()).toBe('Start')
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
+  })
+
+  test.each(['Enter', 'Escape'])('%s in the label hands the keyboard on', async (key) => {
+    useTimeTrackingStore.setState({ timer: TIMER })
+    const onLabelled = vi.fn()
+    await act(async () => {
+      render(<TimerControl variant="board" onLabelled={onLabelled} />)
+    })
+    await pressLabel(key)
+    expect(onLabelled).toHaveBeenCalledOnce()
+  })
+})

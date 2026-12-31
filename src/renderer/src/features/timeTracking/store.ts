@@ -14,6 +14,14 @@ import { weekAsCsv, weekAsText } from './weekExport'
 
 type Status = 'idle' | 'loading' | 'ready' | 'error'
 
+/** A card an action has just put on the board, and the part of it that should take the keyboard. */
+export interface FreshCard {
+  id: string
+  focus: 'none' | 'card' | 'description'
+}
+
+type GroupEntry = Extract<TimeEntry, { source: 'group' }>
+
 /** The two shapes the shown week can be copied in. */
 export type WeekExportFormat = 'text' | 'csv'
 
@@ -22,9 +30,16 @@ interface TimeTrackingState {
   error: string | null
   /** The shown week's Monday day key (`yyyy-mm-dd`, local calendar). */
   weekStart: string
+  /** The week that was the current one when the shown week was opened. */
+  openedIn: string
   /** The shown week's merged entries, in main's day-then-time order. */
   entries: TimeEntry[]
   selection: { day: string; ids: string[]; anchor: string } | null
+  /** The entry line's unsent text and picked day, kept while another section is open. */
+  entryLine: string
+  entryDay: string | null
+  /** The card the last action produced, until that card has scrolled itself into view. */
+  fresh: FreshCard | null
   /** The work timer currently running, or null. Elapsed time is derived from it, never stored. */
   timer: RunningTimer | null
   /**
@@ -34,6 +49,11 @@ interface TimeTrackingState {
   summaryOpen: boolean
   /** First-open load of the current week (no-op unless idle). */
   hydrate(): Promise<void>
+  /**
+   * Move on to the current week when the shown one was current once and has only been left open
+   * since. A week the user browsed to stays.
+   */
+  catchUp(): Promise<void>
   reload(): Promise<void>
   subscribe(): () => void
   loadWeek(weekStart: string): Promise<void>
@@ -47,12 +67,20 @@ interface TimeTrackingState {
    * to a user who is not looking at the board, so it has to know a failure from a success.
    */
   addManual(input: NewManualTimeEntry): Promise<boolean>
-  updateEntry(entry: TimeEntry, update: Partial<TimeEntryUpdate>): Promise<void>
+  /** Answers whether the change was saved, so a card knows which of its fields still are not. */
+  updateEntry(entry: TimeEntry, update: Partial<TimeEntryUpdate>): Promise<boolean>
   removeEntry(entry: TimeEntry): Promise<void>
+  /** Delete one member of a group. */
+  removeMember(group: GroupEntry, member: TimeEntry): Promise<void>
   selectEntry(entry: TimeEntry, dayEntries: TimeEntry[], shift: boolean): void
+  clearSelection(): void
+  setEntryLine(text: string): void
+  setEntryDay(day: string | null): void
+  /** The card named by `fresh` has shown itself, so nothing else may act on the cue. */
+  claimFresh(): void
   groupSelected(day: string): Promise<void>
   groupDayByIssue(day: string): Promise<void>
-  updateGroup(id: string, update: Partial<TimeEntryUpdate>): Promise<void>
+  updateGroup(id: string, update: Partial<TimeEntryUpdate>): Promise<boolean>
   ungroup(id: string): Promise<void>
   confirmWork(entry: TimeEntry): Promise<void>
   regenerate(entry: TimeEntry): Promise<void>
@@ -131,8 +159,12 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
     status: 'idle',
     error: null,
     weekStart: weekStartOf(Date.now()),
+    openedIn: weekStartOf(Date.now()),
     entries: [],
     selection: null,
+    entryLine: '',
+    entryDay: null,
+    fresh: null,
     timer: null,
     summaryOpen: false,
 
@@ -186,8 +218,18 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
       await loadTimer()
     },
 
+    async catchUp() {
+      const { weekStart, openedIn } = get()
+      const current = weekStartOf(Date.now())
+      const leftOpen = weekStart === openedIn && openedIn !== current
+      if (leftOpen) await get().loadWeek(current)
+    },
+
     async loadWeek(weekStart) {
-      set({ weekStart, status: 'loading', error: null, entries: [], selection: null })
+      set({
+        weekStart, openedIn: weekStartOf(Date.now()), status: 'loading', error: null,
+        entries: [], selection: null, fresh: null
+      })
       await reload()
     },
 
@@ -220,11 +262,15 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
     },
 
     async addManual(input) {
-      return mutate(() => api.addManual(input), 'Could not add the entry')
+      const add = async (): Promise<void> => {
+        const entry = await api.addManual(input)
+        set({ fresh: { id: entry.id, focus: 'none' } })
+      }
+      return mutate(add, 'Could not add the entry')
     },
 
     async updateEntry(entry, update) {
-      await mutate(() => api.updateEntry(reference(entry), update), 'Could not save the change')
+      return mutate(() => api.updateEntry(reference(entry), update), 'Could not save the change')
     },
 
     selectEntry(entry, dayEntries, shift) {
@@ -246,33 +292,73 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
         [...(previous?.day === day ? previous.ids : []), entry.id] } })
     },
 
+    clearSelection() {
+      set({ selection: null })
+    },
+
+    setEntryLine(text) {
+      set({ entryLine: text })
+    },
+
+    setEntryDay(day) {
+      set({ entryDay: day })
+    },
+
+    claimFresh() {
+      set({ fresh: null })
+    },
+
     async groupSelected(day) {
       const selection = get().selection
       if (selection?.day !== day || selection.ids.length < 2) return
       const entries = get().entries.filter(entry => entry.day === day &&
         selection.ids.includes(entry.id))
       if (entries.length < 2) return
-      if (await mutate(() => api.groupEntries(entries.map(reference)), 'Could not group the entries')) {
-        set({ selection: null })
+      // Ended before the answer comes back, so a second G cannot group the same cards twice.
+      set({ selection: null })
+      // A new group is named after its members, so its description is the next thing to type.
+      const group = async (): Promise<void> => {
+        const id = await api.groupEntries(entries.map(reference))
+        set({ fresh: { id, focus: 'description' } })
       }
+      const grouped = await mutate(group, 'Could not group the entries')
+      if (!grouped && get().selection === null) set({ selection })
     },
 
     async groupDayByIssue(day) {
-      if (await mutate(() => api.groupDayByIssue(day), 'Could not group the day')) {
-        set({ selection: null })
+      const group = async (): Promise<void> => {
+        const [first] = await api.groupDayByIssue(day)
+        if (first) set({ fresh: { id: first, focus: 'card' } })
       }
+      if (await mutate(group, 'Could not group the day')) set({ selection: null })
     },
 
     async updateGroup(id, update) {
-      await mutate(() => api.updateGroup(id, update), 'Could not save the group')
+      return mutate(() => api.updateGroup(id, update), 'Could not save the group')
     },
 
     async ungroup(id) {
-      await mutate(() => api.ungroup(id), 'Could not split the group')
+      const group = get().entries.find((entry) => entry.id === id)
+      const first = group?.source === 'group' ? group.members[0] : undefined
+      const split = async (): Promise<void> => {
+        await api.ungroup(id)
+        if (first) set({ fresh: { id: first.id, focus: 'card' } })
+      }
+      await mutate(split, 'Could not split the group')
     },
 
     async removeEntry(entry) {
       await mutate(() => api.deleteEntry(reference(entry)), 'Could not delete the entry')
+    },
+
+    async removeMember(group, member) {
+      const rest = group.members.filter((other) => other.id !== member.id)
+      const remove = async (): Promise<void> => {
+        await api.deleteEntry(reference(member))
+        // The core dissolves a group of one, and its last member is what stays on the board.
+        if (rest.length === 1) set({ fresh: { id: rest[0].id, focus: 'card' } })
+      }
+      await mutate(remove, 'Could not delete the entry')
     },
 
     async confirmWork(entry) {
@@ -307,7 +393,7 @@ export const useTimeTrackingStore = createStore<TimeTrackingState>()((set, get) 
       let logged: TimeEntry | null
       try {
         logged = await api.stopTimer()
-        set({ timer: null })
+        set({ timer: null, fresh: logged && { id: logged.id, focus: 'none' } })
       } catch (e) {
         reportError('Could not stop the timer', e)
         // The core is the authority on whether it is still running, so ask rather than guess.

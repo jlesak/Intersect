@@ -1,0 +1,41 @@
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { TimeEntry } from '@common/domain'
+
+vi.mock('../ipc')
+import { useTimeTrackingStore } from '../store'
+import { SidebarTimeTracking } from './SidebarTimeTracking'
+
+const entry = (id: string, issueKey: string | null, minutes: number): TimeEntry => ({
+  id, source: 'manual', day: '2026-08-03', description: id, issueKey, durationMs: minutes * 60_000
+})
+
+afterEach(() => useTimeTrackingStore.setState({ status: 'idle', entries: [] }))
+
+test('lists the shown week by issue, heaviest first, with unattributed time last', async () => {
+  useTimeTrackingStore.setState({
+    status: 'ready',
+    entries: [entry('a', 'ABC-1', 30), entry('b', null, 240), entry('c', 'ABC-2', 60), entry('d', 'ABC-1', 45)]
+  })
+  await act(async () => {
+    render(<SidebarTimeTracking />)
+  })
+  const rows = screen.getAllByRole('listitem').map((row) => [...row.children].map((cell) => cell.textContent))
+  expect(rows).toEqual([['ABC-1', '1h 15m'], ['ABC-2', '1h 0m'], ['No issue', '4h 0m']])
+})
+
+test('Refresh asks for a re-scan, and cannot be asked twice while one runs', () => {
+  const refresh = vi.fn(() => Promise.resolve())
+  useTimeTrackingStore.setState({ status: 'ready', refresh })
+  render(<SidebarTimeTracking />)
+  const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh' })
+  button.focus()
+  fireEvent.click(button)
+  expect(refresh).toHaveBeenCalledOnce()
+  act(() => useTimeTrackingStore.setState({ status: 'loading' }))
+  expect(button.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(button)
+  expect(refresh).toHaveBeenCalledOnce()
+  // A disabled button would have dropped the keyboard to the page.
+  expect(document.activeElement).toBe(button)
+})

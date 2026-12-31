@@ -18,9 +18,11 @@ const ENTRY: TimeEntry = {
   durationMs: 60 * 60_000
 }
 
+type UpdateEntry = ReturnType<typeof useTimeTrackingStore.getState>['updateEntry']
+
 let host: HTMLDivElement
 let root: Root
-const updateEntry = vi.fn(() => Promise.resolve())
+const updateEntry = vi.fn<UpdateEntry>(() => Promise.resolve(true))
 const confirmWork = vi.fn(() => Promise.resolve())
 const regenerate = vi.fn(() => Promise.resolve())
 
@@ -195,18 +197,69 @@ test('focused untouched duration follows new measurement on blur without creatin
   expect(input.value).toBe('2h 0m')
 })
 
-test.each(['6m', 'abc'])('a time put back with "%s" after a failed save is not sent later', text => {
+test.each([
+  ['Description', 'Other work', ENTRY.description, { description: ENTRY.description }],
+  ['Issue key', 'PROJ-700', 'PROJ-611', { issueKey: 'PROJ-611' }],
+  ['Time spent', '2h', '1h 0m', { durationMs: ENTRY.durationMs }]
+])('putting %s back before the first save is on the board is an edit too', (label, first, back, saved) => {
+  render()
+  type(field(label), first)
+  press(field(label), 'Enter')
+  type(field(label), back)
+  press(field(label), 'Enter')
+  expect(updateEntry).toHaveBeenCalledTimes(2)
+  expect(updateEntry).toHaveBeenLastCalledWith(ENTRY, saved)
+})
+
+/** Edit a field and let its save fail, so the text stays on the card and the entry never changes. */
+async function editAndFail(label: string, text: string): Promise<void> {
+  updateEntry.mockResolvedValueOnce(false)
+  type(field(label), text)
+  blur(field(label))
+  await act(async () => {})
+}
+
+test.each([
+  ['Time spent', '2h', '6m'],
+  ['Issue key', 'PROJ-700', 'PROJ-611']
+])('%s put back after a failed save is not sent later', async (label, first, back) => {
   render({ ...ENTRY, durationMs: 360123 })
-  const time = field('Time spent')
-  type(time, '2h')
-  blur(time)
-  // The save failed: the entry never changes.
-  type(time, text)
-  blur(time)
-  expect(time.value).toBe('6m')
+  await editAndFail(label, first)
+  type(field(label), back)
+  blur(field(label))
+  expect(field(label).value).toBe(back)
+  expect(updateEntry).toHaveBeenCalledTimes(1)
   type(field('Description'), 'New text')
   blur(field('Description'))
-  expect(updateEntry).toHaveBeenLastCalledWith(expect.anything(), { description: 'New text' })
+  expect(updateEntry.mock.lastCall).toEqual([expect.anything(), { description: 'New text' }])
+})
+
+test('a time replaced with an unreadable one after a failed save is not sent later', async () => {
+  render({ ...ENTRY, durationMs: 360123 })
+  await editAndFail('Time spent', '2h')
+  type(field('Time spent'), 'abc')
+  blur(field('Time spent'))
+  type(field('Description'), 'New text')
+  blur(field('Description'))
+  expect(updateEntry.mock.lastCall).toEqual([expect.anything(), { description: 'New text' }])
+})
+
+test('a field whose save failed goes out again with the next edit', async () => {
+  render()
+  await editAndFail('Issue key', 'PROJ-700')
+  type(field('Description'), 'New text')
+  blur(field('Description'))
+  expect(updateEntry).toHaveBeenLastCalledWith(ENTRY, { issueKey: 'PROJ-700', description: 'New text' })
+})
+
+test('a saved field does not go out again with the next edit', async () => {
+  render()
+  type(field('Time spent'), '2h')
+  blur(field('Time spent'))
+  await act(async () => {})
+  type(field('Description'), 'New text')
+  blur(field('Description'))
+  expect(updateEntry.mock.lastCall).toEqual([ENTRY, { description: 'New text' }])
 })
 
 test('editing only the time sends the time alone', () => {
@@ -278,4 +331,211 @@ test('a project meeting card follows an edited issue key, then its stored projec
   blur(field('Issue key'))
   render(routed)
   expect(host.querySelector('.ix-tt-card__project')?.textContent).toBe('Build')
+})
+
+describe('a duration that cannot be read', () => {
+  const card = (): HTMLElement => host.querySelector('.ix-tt-card') as HTMLElement
+  const alert = (): string | undefined => host.querySelector('[role="alert"]')?.textContent ?? undefined
+
+  test('Enter keeps the text and the focus and says so, instead of quietly putting the old one back', () => {
+    render()
+    const input = field('Time spent')
+    type(input, '1,5h')
+    press(input, 'Enter')
+    expect(input.value).toBe('1,5h')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(alert()).toContain('Not saved')
+    expect(document.activeElement).toBe(input)
+    expect(updateEntry).not.toHaveBeenCalled()
+  })
+
+  test('leaving the field keeps it marked, and a background refresh does not replace it', () => {
+    render()
+    type(field('Time spent'), 'garbage')
+    act(() => field('Description').focus())
+    render({ ...ENTRY, durationMs: 120_000 })
+    expect(field('Time spent').value).toBe('garbage')
+    expect(alert()).toContain('Not saved')
+    expect(updateEntry).not.toHaveBeenCalled()
+  })
+
+  test('correcting it saves once and clears the mark', () => {
+    render()
+    const input = field('Time spent')
+    type(input, '1,5h')
+    press(input, 'Enter')
+    type(input, '1h 30m')
+    expect(alert()).toBeUndefined()
+    press(input, 'Enter')
+    expect(updateEntry).toHaveBeenCalledTimes(1)
+    expect(updateEntry).toHaveBeenCalledWith(ENTRY, expect.objectContaining({ durationMs: 90 * 60_000 }))
+  })
+
+  test('Escape drops it and shows the saved value again', () => {
+    render()
+    const input = field('Time spent')
+    type(input, '1,5h')
+    press(input, 'Enter')
+    press(input, 'Escape')
+    expect(input.value).toBe('1h 0m')
+    expect(alert()).toBeUndefined()
+    expect(document.activeElement).toBe(card())
+  })
+
+  test('another field can still be saved, without the time', () => {
+    render()
+    type(field('Time spent'), 'garbage')
+    act(() => field('Description').focus())
+    type(field('Description'), 'Ship the fix')
+    press(field('Description'), 'Enter')
+    expect(updateEntry.mock.calls).toEqual([[ENTRY, { description: 'Ship the fix' }]])
+  })
+
+  test('an emptied duration is a change of mind, not an error', () => {
+    render()
+    const input = field('Time spent')
+    type(input, '')
+    press(input, 'Enter')
+    expect(input.value).toBe('1h 0m')
+    expect(alert()).toBeUndefined()
+    expect(updateEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('the keyboard on a card', () => {
+  const card = (): HTMLElement => host.querySelector('.ix-tt-card') as HTMLElement
+  const pressCard = (key: string, init: KeyboardEventInit = {}): void => {
+    act(() => card().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init })))
+  }
+
+  test.each(['Issue key', 'Description', 'Time spent'])('Enter in %s hands the focus to the card', (label) => {
+    render()
+    act(() => field(label).focus())
+    press(field(label), 'Enter')
+    expect(document.activeElement).toBe(card())
+  })
+
+  test('a held Enter that ended an edit does not open the next one', () => {
+    render()
+    act(() => field('Time spent').focus())
+    press(field('Time spent'), 'Enter')
+    pressCard('Enter', { repeat: true })
+    expect(document.activeElement).toBe(card())
+  })
+
+  test('Cmd+Backspace deletes the card; Backspace alone does not', () => {
+    const removeEntry = vi.fn(() => Promise.resolve())
+    useTimeTrackingStore.setState({ removeEntry })
+    render()
+    act(() => card().focus())
+    pressCard('Backspace')
+    expect(removeEntry).not.toHaveBeenCalled()
+    pressCard('Backspace', { metaKey: true, repeat: true })
+    expect(removeEntry).not.toHaveBeenCalled()
+    pressCard('Backspace', { metaKey: true })
+    expect(removeEntry).toHaveBeenCalledWith(ENTRY)
+  })
+
+  test('Cmd+Backspace in a field clears text, never the card', () => {
+    const removeEntry = vi.fn(() => Promise.resolve())
+    useTimeTrackingStore.setState({ removeEntry })
+    render()
+    act(() => field('Description').focus())
+    act(() => field('Description').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Backspace', metaKey: true, bubbles: true })))
+    expect(removeEntry).not.toHaveBeenCalled()
+  })
+
+  test('Enter on the card opens the description with all of it selected', () => {
+    render()
+    act(() => card().focus())
+    pressCard('Enter')
+    const input = field('Description')
+    expect(document.activeElement).toBe(input)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+  })
+
+  test('Space selects the card, and Shift+Space selects up to it', () => {
+    const onSelect = vi.fn()
+    act(() => root.render(<EntryCard entry={ENTRY} onSelect={onSelect} />))
+    act(() => card().focus())
+    pressCard(' ')
+    pressCard(' ', { shiftKey: true })
+    expect(onSelect.mock.calls).toEqual([[false], [true]])
+  })
+
+  test('a space typed into the description stays in the description', () => {
+    const onSelect = vi.fn()
+    act(() => root.render(<EntryCard entry={ENTRY} onSelect={onSelect} />))
+    act(() => field('Description').focus())
+    press(field('Description'), ' ')
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  test('the first click into a field selects its value, the second places the caret', () => {
+    render()
+    const input = field('Time spent')
+    const mouseDown = (): boolean => {
+      let allowed = true
+      act(() => {
+        allowed = input.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      })
+      return allowed
+    }
+    expect(mouseDown()).toBe(false)
+    expect(document.activeElement).toBe(input)
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
+    expect(mouseDown()).toBe(true)
+  })
+})
+
+describe('the More menu', () => {
+  test('takes the keyboard from its button and gives it back', () => {
+    render()
+    const more = host.querySelector<HTMLButtonElement>('button[aria-label="More"]')!
+    act(() => more.click())
+    const item = document.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    expect(document.activeElement).toBe(item)
+    act(() => item.click())
+    expect(regenerate).toHaveBeenCalledWith(ENTRY)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(more)
+  })
+})
+
+describe('a card an action has just produced', () => {
+  const fresh = (focus: 'none' | 'card' | 'description'): void => {
+    useTimeTrackingStore.setState({ fresh: { id: ENTRY.id, focus } })
+  }
+
+  test('takes the focus its action asked for, once', () => {
+    fresh('description')
+    render()
+    expect(document.activeElement).toBe(field('Description'))
+    expect(useTimeTrackingStore.getState().fresh).toBeNull()
+  })
+
+  test('leaves the focus alone when the user is still typing elsewhere', () => {
+    fresh('none')
+    render()
+    expect(document.activeElement).toBe(document.body)
+    expect(host.querySelector('.ix-tt-card--landed')).not.toBeNull()
+  })
+
+  test('arriving late does not interrupt typing in another field', () => {
+    const elsewhere = document.body.appendChild(document.createElement('input'))
+    elsewhere.focus()
+    fresh('description')
+    render()
+    expect(document.activeElement).toBe(elsewhere)
+    elsewhere.remove()
+  })
+
+  test('a cue for another card is not taken', () => {
+    useTimeTrackingStore.setState({ fresh: { id: 'other', focus: 'card' } })
+    render()
+    expect(document.activeElement).toBe(document.body)
+    expect(useTimeTrackingStore.getState().fresh).toEqual({ id: 'other', focus: 'card' })
+    useTimeTrackingStore.setState({ fresh: null })
+  })
 })

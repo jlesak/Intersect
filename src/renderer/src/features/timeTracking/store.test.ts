@@ -39,6 +39,7 @@ const reset = (): void => {
       status: 'idle',
       error: null,
       weekStart: CURRENT_WEEK,
+      openedIn: CURRENT_WEEK,
       entries: [],
       timer: null,
       summaryOpen: false
@@ -125,6 +126,27 @@ describe('week navigation', () => {
   })
 })
 
+describe('a week left open', () => {
+  const LAST_WEEK = addDays(CURRENT_WEEK, -7)
+
+  test('moves on to the current one', async () => {
+    mocked.getWeek.mockResolvedValue([])
+    useTimeTrackingStore.setState({ status: 'ready', weekStart: LAST_WEEK, openedIn: LAST_WEEK })
+    await useTimeTrackingStore.getState().catchUp()
+    expect(useTimeTrackingStore.getState().weekStart).toBe(CURRENT_WEEK)
+    expect(mocked.getWeek).toHaveBeenCalledWith(CURRENT_WEEK)
+  })
+
+  test('stays when the user browsed to it', async () => {
+    mocked.getWeek.mockResolvedValue([])
+    await useTimeTrackingStore.getState().loadWeek(LAST_WEEK)
+    mocked.getWeek.mockClear()
+    await useTimeTrackingStore.getState().catchUp()
+    expect(useTimeTrackingStore.getState().weekStart).toBe(LAST_WEEK)
+    expect(mocked.getWeek).not.toHaveBeenCalled()
+  })
+})
+
 describe('refresh', () => {
   test('re-scans and replaces the entries', async () => {
     useTimeTrackingStore.setState({ status: 'ready', entries: [entry('old')] })
@@ -195,6 +217,83 @@ describe('mutations reload the shown week', () => {
       .updateEntry(e, { description: 'Entry s1', issueKey: null, durationMs: 1 })
     expect(useTimeTrackingStore.getState().entries.map((x) => x.id)).toEqual(['s1'])
     expect(useTimeTrackingStore.getState().status).toBe('ready')
+  })
+})
+
+describe('the card an action produced', () => {
+  const state = (): ReturnType<typeof useTimeTrackingStore.getState> => useTimeTrackingStore.getState()
+
+  beforeEach(() => {
+    useTimeTrackingStore.setState({ fresh: null, selection: null })
+    mocked.getWeek.mockResolvedValue([])
+  })
+
+  test('a logged entry is pointed out without taking the keyboard from the line', async () => {
+    mocked.addManual.mockResolvedValue(entry('new'))
+    await state().addManual({ day: CURRENT_WEEK, description: 'x', issueKey: null, durationMs: 60_000 })
+    expect(state().fresh).toEqual({ id: 'new', focus: 'none' })
+  })
+
+  test('an entry that failed points at nothing', async () => {
+    mocked.addManual.mockRejectedValue(new Error('locked'))
+    await state().addManual({ day: CURRENT_WEEK, description: 'x', issueKey: null, durationMs: 60_000 })
+    expect(state().fresh).toBeNull()
+  })
+
+  test('a new group asks for its name next, and ends the selection that made it', async () => {
+    mocked.groupEntries.mockResolvedValue('group-1')
+    useTimeTrackingStore.setState({
+      entries: [entry('a'), entry('b')],
+      selection: { day: CURRENT_WEEK, ids: ['a', 'b'], anchor: 'b' }
+    })
+    await state().groupSelected(CURRENT_WEEK)
+    expect(state().fresh).toEqual({ id: 'group-1', focus: 'description' })
+    expect(state().selection).toBeNull()
+  })
+
+  test('a failed grouping keeps the selection to try again', async () => {
+    mocked.groupEntries.mockRejectedValue(new Error('locked'))
+    const selection = { day: CURRENT_WEEK, ids: ['a', 'b'], anchor: 'b' }
+    useTimeTrackingStore.setState({ entries: [entry('a'), entry('b')], selection })
+    await state().groupSelected(CURRENT_WEEK)
+    expect(state().fresh).toBeNull()
+    expect(state().selection).toEqual(selection)
+  })
+
+  test('a second G while the first is unanswered groups nothing more', async () => {
+    mocked.groupEntries.mockResolvedValue('group-1')
+    useTimeTrackingStore.setState({
+      entries: [entry('a'), entry('b')],
+      selection: { day: CURRENT_WEEK, ids: ['a', 'b'], anchor: 'b' }
+    })
+    await Promise.all([state().groupSelected(CURRENT_WEEK), state().groupSelected(CURRENT_WEEK)])
+    expect(mocked.groupEntries).toHaveBeenCalledOnce()
+  })
+
+  test('grouping a day by issue moves to the first group it made', async () => {
+    mocked.groupDayByIssue.mockResolvedValue(['group-1', 'group-2'])
+    await state().groupDayByIssue(CURRENT_WEEK)
+    expect(state().fresh).toEqual({ id: 'group-1', focus: 'card' })
+  })
+
+  test('deleting the second last member moves to the one the group leaves behind', async () => {
+    const group = { ...entry('g'), source: 'group' as const, members: [entry('a'), entry('b')] }
+    await state().removeMember(group as Extract<TimeEntry, { source: 'group' }>, group.members[0])
+    expect(mocked.deleteEntry).toHaveBeenCalledOnce()
+    expect(state().fresh).toEqual({ id: 'b', focus: 'card' })
+  })
+
+  test('splitting a group moves to the first card that comes out of it', async () => {
+    const group = { ...entry('g'), source: 'group', members: [entry('a'), entry('b')] } as TimeEntry
+    useTimeTrackingStore.setState({ entries: [group] })
+    await state().ungroup('g')
+    expect(state().fresh).toEqual({ id: 'a', focus: 'card' })
+  })
+
+  test('another week starts with nothing to point out', async () => {
+    useTimeTrackingStore.setState({ fresh: { id: 'a', focus: 'card' } })
+    await state().nextWeek()
+    expect(state().fresh).toBeNull()
   })
 })
 

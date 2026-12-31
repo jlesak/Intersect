@@ -1,11 +1,14 @@
 import type { AgentRuntimeDay, TimeEntry } from '@common/domain'
-import { addDays, dateOfDayKey } from '@common/week'
+import { addDays, dateOfDayKey, weekStartOf } from '@common/week'
 import { formatDuration } from '@renderer/features/sessions'
+
+const MINUTES_IN_A_DAY = 24 * 60
 
 /**
  * Parse a user-typed duration into milliseconds, or null when the input is not a duration.
- * Accepted forms: `1h 30m`, `1h30m`, `2h`, `90m`, `90` (bare minutes), and `1:30` (h:mm).
- * Zero is not a duration: a card that took no time is a card to delete, not to log.
+ * Accepted forms: `1h 30m`, `1h30m`, `2h`, `90m`, `90min`, `90` (bare minutes), and `1:30` (h:mm).
+ * Zero is not a duration: a card that took no time is a card to delete, not to log. Neither is
+ * more than a day has: that is a slip of the keyboard or a pasted number.
  */
 export function parseDuration(raw: string): number | null {
   const input = raw.trim().toLowerCase()
@@ -15,11 +18,11 @@ export function parseDuration(raw: string): number | null {
   const minutes = colon
     ? Number(colon[1]) * 60 + Number(colon[2])
     : (() => {
-        const parts = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m?)?$/.exec(input)
+        const parts = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*(?:m|min)?)?$/.exec(input)
         if (!parts || (parts[1] === undefined && parts[2] === undefined)) return null
         return Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0)
       })()
-  if (minutes === null || minutes === 0) return null
+  if (minutes === null || minutes === 0 || minutes > MINUTES_IN_A_DAY) return null
   return minutes * 60_000
 }
 
@@ -77,7 +80,27 @@ export function formatDayDate(dayKey: string): string {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}`
 }
 
-const WEEKEND_NAMES: Record<number, string> = { 0: 'Sunday', 6: 'Saturday' }
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+/** A day's full English name, e.g. `Wednesday`. */
+export function dayName(dayKey: string): string {
+  return DAY_NAMES[dateOfDayKey(dayKey).getDay()]
+}
+
+/** A day in the shortest form that still names it, e.g. `Wed 23.12`. */
+export function formatShortDay(dayKey: string): string {
+  return `${dayName(dayKey).slice(0, 3)} ${formatDayDate(dayKey)}`
+}
+
+/**
+ * The day a new entry goes to when nobody picked one: today while its week is shown, weekend days
+ * included, because a worklog must not invent dates. Another week has no today, so it offers the
+ * weekday nearest to it.
+ */
+export function defaultEntryDay(weekStart: string, today: string): string {
+  if (weekStartOf(dateOfDayKey(today).getTime()) === weekStart) return today
+  return weekStart < today ? addDays(weekStart, 4) : weekStart
+}
 
 /**
  * What to tell the user about an entry that was just logged, or null when there is nothing worth
@@ -92,19 +115,38 @@ const WEEKEND_NAMES: Record<number, string> = { 0: 'Sunday', 6: 'Saturday' }
 export function loggedEntryNotice(
   entry: Pick<TimeEntry, 'day' | 'durationMs' | 'issueKey'>
 ): string | null {
-  const dayName = WEEKEND_NAMES[dateOfDayKey(entry.day).getDay()]
-  if (!dayName) return null
+  const weekday = dateOfDayKey(entry.day).getDay()
+  if (weekday !== 0 && weekday !== 6) return null
   const against = entry.issueKey === null ? '' : ` to ${entry.issueKey}`
-  return `${formatTotal(entry.durationMs)} logged${against} on ${dayName} ${formatDayDate(entry.day)}. The weekday board does not show weekend days.`
+  return `${formatTotal(entry.durationMs)} logged${against} on ${dayName(entry.day)} ${formatDayDate(entry.day)}. The weekday board does not show weekend days.`
+}
+
+/** The confirmation of an entry whose day is not among the ones on screen. */
+export function loggedOffBoardMessage(
+  entry: Pick<TimeEntry, 'day' | 'durationMs' | 'issueKey'>
+): string {
+  const against = entry.issueKey === null ? '' : ` to ${entry.issueKey}`
+  return loggedEntryNotice(entry) ??
+    `Logged ${formatTotal(entry.durationMs)}${against} on ${formatShortDay(entry.day)}.`
+}
+
+/** The confirmation of an entry that was logged where the board cannot show it. */
+export function loggedEntryMessage(
+  entry: Pick<TimeEntry, 'day' | 'durationMs' | 'issueKey'>
+): string {
+  const against = entry.issueKey === null ? '' : ` to ${entry.issueKey}`
+  return loggedEntryNotice(entry) ?? `Logged ${formatTotal(entry.durationMs)}${against}.`
 }
 
 /**
  * A day's supporting agent-runtime label, e.g. `2 agents · 1h 34m runtime`. This is context that
  * sits under the worklog column header, deliberately phrased as agent runtime (not worked time)
- * so it can never be mistaken for a human worklog entry.
+ * so it can never be mistaken for a human worklog entry. A figure that includes a coarse estimate
+ * carries a `~`.
  */
 export function formatAgentRuntime(day: AgentRuntimeDay): string {
-  const runtime = formatDuration(day.minutes * 60_000)
+  const approximately = day.hasLowConfidence ? '~' : ''
+  const runtime = `${approximately}${formatDuration(day.minutes * 60_000)}`
   return `${day.agents} agent${day.agents === 1 ? '' : 's'} · ${runtime} runtime`
 }
 

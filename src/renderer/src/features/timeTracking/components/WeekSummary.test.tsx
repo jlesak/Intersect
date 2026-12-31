@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Project, TimeEntry } from '@common/domain'
 
@@ -6,7 +6,7 @@ vi.mock('../ipc')
 import { useProjectsStore } from '@renderer/features/projects'
 import { useTimeTrackingStore } from '../store'
 import { parseDuration, totalMs } from '../time'
-import { WeekSummary } from './WeekSummary'
+import { WeekSummary, WeekTotal } from './WeekSummary'
 
 const MIN = 60_000
 
@@ -44,7 +44,12 @@ const rows = (rollup: string): string[][] =>
 
 const mount = async (): Promise<void> => {
   await act(async () => {
-    render(<WeekSummary />)
+    render(
+      <>
+        <WeekTotal />
+        <WeekSummary />
+      </>
+    )
   })
 }
 
@@ -75,14 +80,12 @@ describe('WeekSummary', () => {
       expect(document.querySelector('.ix-tt-summary__toggle')?.getAttribute('aria-expanded')).toBe(
         'false'
       )
-      expect([...document.querySelectorAll('.ix-tt-summary__head .ix-btn')].map((b) => b.textContent)).toEqual(
-        ['Copy text', 'Copy CSV']
-      )
+      const exports = [...document.querySelectorAll('.ix-tt-summary__head .ix-iconbtn')]
+      expect(exports.map((b) => b.getAttribute('aria-label'))).toEqual(['Copy text', 'Copy CSV'])
+      expect(document.querySelector('.ix-tt__total')?.textContent).toBe('2h 0m total')
       // The week holds one real issue on one project plus half an hour of unattributed time, and
       // the hint counts only what is really attributed.
-      expect(document.querySelector('.ix-tt-summary__count')?.textContent).toBe(
-        '1 issue · 1 project'
-      )
+      expect(screen.getByTitle('Summary: 1 issue · 1 project')).toBeDefined()
     } finally {
       consoleError.mockRestore()
     }
@@ -131,8 +134,7 @@ describe('WeekSummary', () => {
     const copyWeek = vi.spyOn(useTimeTrackingStore.getState(), 'copyWeek').mockResolvedValue(undefined)
     await mount()
     await act(async () => {
-      const buttons = document.querySelectorAll<HTMLButtonElement>('.ix-tt-summary__head .ix-btn')
-      buttons[1]?.click()
+      screen.getByRole('button', { name: 'Copy CSV' }).click()
     })
     expect(copyWeek).toHaveBeenCalledWith('csv')
     copyWeek.mockRestore()

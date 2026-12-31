@@ -19,12 +19,15 @@ test('one shared calendar fetch shows Dashboard meetings and durable time propos
   await openRailSection(win, 'Time Tracking', '.ix-tt')
   await expect(win.locator('.ix-tt__day--today .ix-tt-proposal')).toHaveCount(3)
   await expect(win.locator('.ix-tt__total')).toHaveText('0m total')
-  await win.locator('[data-proposal-id="synthetic-plan"] button', { hasText: 'Accept' }).click()
+  const proposal = (id: string) => win.locator(`[data-proposal-id="${id}"]`)
+  await proposal('synthetic-plan').getByRole('button', { name: 'Accept' }).click()
   await expect(win.locator('[data-proposal-id="synthetic-plan"]')).toHaveCount(0)
   await expect(win.locator('.ix-tt__day--today .ix-tt-card')).toHaveCount(1)
-  await win.locator('[data-proposal-id="synthetic-review"] button', { hasText: 'Decline' }).click()
+  await proposal('synthetic-review').getByRole('button', { name: 'Decline' }).click()
   await expect(win.locator('[data-proposal-id="synthetic-review"]')).toHaveCount(0)
-  await win.locator('.ix-tt__day--today button', { hasText: 'Accept all' }).click()
+  // With one suggestion left, accepting all of them is the same as accepting it.
+  await expect(win.getByRole('button', { name: 'Accept all' })).toHaveCount(0)
+  await win.locator('.ix-tt__day--today').getByRole('button', { name: 'Accept' }).click()
   await expect(win.locator('.ix-tt__day--today .ix-tt-proposal')).toHaveCount(0)
   await expect(win.locator('.ix-tt__day--today .ix-tt-card')).toHaveCount(2)
   await expect(win.locator('.ix-tt__total')).toHaveText('45m total')
@@ -33,6 +36,24 @@ test('one shared calendar fetch shows Dashboard meetings and durable time propos
   await win.locator('.ix-dash-meetings button', { hasText: 'Refresh' }).click()
   await openRailSection(win, 'Time Tracking', '.ix-tt')
   await expect(win.locator('.ix-tt__day--today .ix-tt-proposal')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('Accept all logs every suggestion that is left, at once', async () => {
+  test.skip(!weekday, 'The Time Tracking board has Monday–Friday columns')
+  const { win, errors } = await launch(userDataDir(), { env })
+  await expect(win.locator('.ix-dash-meetings__row')).toHaveCount(3)
+  await openRailSection(win, 'Time Tracking', '.ix-tt')
+  await expect(win.locator('.ix-tt__day--today .ix-tt-proposal')).toHaveCount(3)
+  // A declined meeting stays declined: accepting the rest must not log it.
+  const review = win.locator('[data-proposal-id="synthetic-review"]')
+  // The second click of a double click lands on the next suggestion and must leave it alone.
+  await review.getByRole('button', { name: 'Decline' }).dblclick({ delay: 40 })
+  await expect(win.locator('.ix-tt__day--today .ix-tt-proposal')).toHaveCount(2)
+  await win.getByRole('button', { name: 'Accept all' }).click()
+  await expect(win.locator('.ix-tt__day--today .ix-tt-proposal')).toHaveCount(0)
+  await expect(win.locator('.ix-tt__day--today .ix-tt-card')).toHaveCount(2)
+  await expect(win.locator('.ix-tt__total')).toHaveText('45m total')
   expect(errors).toEqual([])
 })
 

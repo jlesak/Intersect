@@ -185,6 +185,27 @@ async function openTimeTracking(win: Page): Promise<void> {
 
 const dayColumn = (win: Page, day: string): Locator => win.locator(`.ix-tt__day[data-day="${day}"]`)
 
+const entryLine = (win: Page): Locator => win.getByLabel('New entry')
+
+/** Log one line to a day: its plus aims the entry line there, and Enter saves. */
+async function logEntry(win: Page, day: string, line: string): Promise<void> {
+  await dayColumn(win, day).getByRole('button', { name: 'Add entry' }).click()
+  await expect(entryLine(win)).toBeFocused()
+  await win.keyboard.type(line)
+  await win.keyboard.press('Enter')
+}
+
+/** Pin the window, and fail loudly when the screen clamps it. */
+async function pinSize(app: ElectronApplication, win: Page, width: number, height: number): Promise<void> {
+  const size = await app.evaluate(({ BrowserWindow }, [w, h]) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    window.setSize(w, h)
+    return { outer: window.getSize(), content: window.getContentSize() }
+  }, [width, height])
+  expect(size.outer).toEqual([width, height])
+  await expect.poll(() => win.evaluate(() => [innerWidth, innerHeight])).toEqual(size.content)
+}
+
 // The timer is mounted on several surfaces at once (the section topbar, the Dashboard zone, and
 // the app shell while one runs), so every locator here names the surface it means.
 const topbarTimer = (win: Page): Locator => win.locator('.ix-tt__topbar .ix-timer__action')
@@ -196,8 +217,8 @@ const topbarLabel = (win: Page): Locator => win.locator('.ix-tt__topbar .ix-time
 const cardAt = (column: Locator, index: number): Locator =>
   column.locator('.ix-tt-card').nth(index)
 
-// The TODAY badge only exists when the suite runs on a weekday; a weekend run shows the current
-// week without a highlighted column.
+// Today's column only exists when the suite runs on a weekday; a weekend run shows the current week
+// without a highlighted column.
 const RUNS_ON_WEEKDAY = ![0, 6].includes(new Date().getDay())
 
 test('the rail lists every section and the board shows the week with auto cards in their days', async () => {
@@ -218,7 +239,13 @@ test('the rail lists every section and the board shows the week with auto cards 
   ])
   if (RUNS_ON_WEEKDAY) {
     await expect(win.locator('.ix-tt__day--today')).toHaveCount(1)
-    await expect(win.locator('.ix-tt__day--today .ix-tt__day-badge')).toHaveText('TODAY')
+    await expect(win.locator('.ix-tt__day--today')).toHaveAttribute('aria-current', 'date')
+    await expect(win.locator('.ix-tt__day--today')).toHaveAttribute('data-day', dayKey(new Date()))
+    // Today is marked on screen as well: its header alone carries a line that is not transparent.
+    const lines = await win.locator('.ix-tt__day-head').evaluateAll((heads) =>
+      heads.map((head) => getComputedStyle(head).borderTopColor))
+    const marked = lines.filter((color) => color !== 'rgba(0, 0, 0, 0)')
+    expect(marked).toHaveLength(1)
   }
 
   // Monday's two session cards, chronological: derived issue key, title and summed active time.
@@ -265,12 +292,7 @@ test('a card resumes in its workspace, reuses its open tab, and hides Resume aft
   await win.locator('.ix-preset', { hasText: 'Claude Code' }).click()
   await expect(win.locator('.ix-tab')).toHaveCount(1)
 
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(940, 600))
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].getSize())).toEqual([940, 600])
-  const contentSize = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].getContentSize())
-  await expect.poll(() => win.evaluate(() => [innerWidth, innerHeight])).toEqual(contentSize)
+  await pinSize(app, win, 940, 600)
 
   await openTimeTracking(win)
   const card = dayColumn(win, MONDAY).locator('.ix-tt-card')
@@ -287,8 +309,11 @@ test('a card resumes in its workspace, reuses its open tab, and hides Resume aft
   await card.locator('.ix-tt-card__key').focus()
   await expect.poll(() => card.locator('.ix-tt-card__actions').evaluate(el =>
     getComputedStyle(el).opacity)).toBe('1')
-  await win.keyboard.press('Tab')
-  await expect(card.getByRole('button', { name: 'Resume' })).toBeFocused()
+  // The fields first, then the actions: every one of them is reachable without the mouse.
+  for (const label of ['Time spent', 'Select', 'Resume', 'More', 'Delete']) {
+    await win.keyboard.press('Tab')
+    await expect(card.getByLabel(label, { exact: true })).toBeFocused()
+  }
   await card.locator('.ix-tt-card__title').fill('Edited card description')
   await card.getByRole('button', { name: 'Resume' }).click()
   await expect(win.locator('.ix-ws--active .ix-ws__name')).toHaveText(basename(sessionDir))
@@ -298,6 +323,7 @@ test('a card resumes in its workspace, reuses its open tab, and hides Resume aft
   await win.locator('.ix-ws', { hasText: basename(initialDir) }).click()
   await expect(win.locator('.ix-tab')).toHaveCount(1)
   await openTimeTracking(win)
+  await card.hover()
   await card.getByRole('button', { name: 'Resume' }).click()
   await expect(win.locator('.ix-ws--active .ix-ws__name')).toHaveText(basename(sessionDir))
   await expect(win.locator('.ix-tab')).toHaveCount(1)
@@ -318,10 +344,7 @@ test('manual add, inline edits and delete update the cards and totals', async ()
 
   // Add a manual entry without an issue key on Wednesday: 85m + 30m = 1h 55m.
   const wednesday = dayColumn(win, WEDNESDAY)
-  await wednesday.locator('.ix-tt__add').click()
-  await wednesday.getByPlaceholder('Description (e.g. 1:1 with Marek)').fill('Team sync meeting')
-  await wednesday.getByPlaceholder('Time (e.g. 45m)').fill('30m')
-  await wednesday.locator('.ix-tt-form__actions .ix-btn--primary', { hasText: 'Save' }).click()
+  await logEntry(win, WEDNESDAY, '30m Team sync meeting')
 
   await expect(wednesday.locator('.ix-tt-card__title')).toHaveValue('Team sync meeting')
   await expect(wednesday.locator('.ix-tt-card [title="Resume"]')).toHaveCount(0)
@@ -331,12 +354,12 @@ test('manual add, inline edits and delete update the cards and totals', async ()
 
   // A nonsense time is rejected with an inline error and no card.
   const thursday = dayColumn(win, weekdayThisWeek(3))
-  await thursday.locator('.ix-tt__add').click()
-  await thursday.getByPlaceholder('Description (e.g. 1:1 with Marek)').fill('Broken')
-  await thursday.getByPlaceholder('Time (e.g. 45m)').fill('lots')
-  await thursday.locator('.ix-tt-form__actions .ix-btn--primary', { hasText: 'Save' }).click()
-  await expect(thursday.locator('.ix-tt-form__error')).toBeVisible()
-  await thursday.locator('.ix-tt-form__actions .ix-btn--ghost', { hasText: 'Cancel' }).click()
+  await logEntry(win, weekdayThisWeek(3), 'lots Broken')
+  await expect(win.locator('.ix-tt-compose').getByRole('alert')).toHaveText('Start with a time like 45m or 1h 30m')
+  await expect(entryLine(win)).toHaveValue('lots Broken')
+  await win.keyboard.press('Escape')
+  await expect(win.locator('.ix-tt-compose').getByRole('alert')).toHaveCount(0)
+  await expect(entryLine(win)).toHaveValue('')
   await expect(thursday.locator('.ix-tt-card')).toHaveCount(0)
 
   // Edit the first Monday auto card's duration in place: 1h 3m becomes 2h, so Monday's total moves
@@ -354,15 +377,21 @@ test('manual add, inline edits and delete update the cards and totals', async ()
   await tuesday.locator('.ix-tt-card__key').press('Enter')
   await expect(tuesday.locator('.ix-tt-card__key')).toHaveValue('PROJ-612')
 
-  // An unparsable duration edit reverts to the previous value.
+  // An unparsable duration edit is refused in plain sight, changes no total, and Escape brings the
+  // saved value back.
   await mondayFirstDur.fill('garbage')
   await mondayFirstDur.press('Enter')
+  await expect(cardAt(monday, 0).getByRole('alert')).toContainText('Not saved')
+  await expect(mondayFirstDur).toHaveValue('garbage')
+  await expect(monday.locator('.ix-tt__day-total')).toHaveText('2h 12m')
+  await mondayFirstDur.press('Escape')
   await expect(mondayFirstDur).toHaveValue('2h 0m')
+  await expect(cardAt(monday, 0).getByRole('alert')).toHaveCount(0)
 
   // Delete the Tuesday auto card (actions appear on hover): the week loses its 10m.
   const tuesdayCard = tuesday.locator('.ix-tt-card')
   await tuesdayCard.hover()
-  await tuesdayCard.locator('.ix-iconbtn[title="Delete"]').click()
+  await tuesdayCard.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(tuesday.locator('.ix-tt-card')).toHaveCount(0)
   await expect(tuesday.locator('.ix-tt__day-total')).toHaveText('—')
   await expect(win.locator('.ix-tt__total')).toHaveText('2h 42m total')
@@ -385,6 +414,8 @@ test('selected cards form one durable editable group and split back into origina
     'Lock owner on the card; Rail spacing pass')
   await expect(group.locator('.ix-tt-card__dur')).toHaveValue('1h 15m')
   await expect(monday.locator('.ix-tt__day-total')).toHaveText('1h 15m')
+  // A new group is named next, so its description already has the keyboard.
+  await expect(group.locator('.ix-tt-card__title')).toBeFocused()
   await group.getByRole('button', { name: 'Zobrazit členy' }).click()
   await expect(group.locator('.ix-tt-card__member')).toHaveCount(2)
   await group.locator('.ix-tt-card__title').fill('Combined work')
@@ -404,6 +435,7 @@ test('selected cards form one durable editable group and split back into origina
   await expect(restoredGroup.locator('.ix-tt-card__title')).toHaveValue('Combined work')
   await expect(restoredGroup.locator('.ix-tt-card__key')).toHaveValue('PROJ-777')
   await expect(restoredGroup.locator('.ix-tt-card__dur')).toHaveValue('2h 0m')
+  await restoredGroup.hover()
   await restoredGroup.getByRole('button', { name: 'Rozdělit' }).click()
   await expect(restoredMonday.locator('.ix-tt-card')).toHaveCount(2)
   await expect(cardAt(restoredMonday, 0).locator('.ix-tt-card__title'))
@@ -417,21 +449,19 @@ test('day action groups matching issue keys and leaves the unkeyed card single',
   const { win } = await launchWithFixture(userDataDir(), buildProjectsFixture())
   await openTimeTracking(win)
   const monday = dayColumn(win, MONDAY)
-  const add = async (description: string, issueKey: string | null): Promise<void> => {
-    await monday.locator('.ix-tt__add').click()
-    await monday.getByPlaceholder('Description (e.g. 1:1 with Marek)').fill(description)
-    if (issueKey) await monday.getByPlaceholder('Issue key (optional)').fill(issueKey)
-    await monday.getByPlaceholder('Time (e.g. 45m)').fill('10m')
-    await monday.locator('.ix-tt-form__actions .ix-btn--primary', { hasText: 'Save' }).click()
-  }
-  await add('First additional', 'PROJ-611')
-  await add('Second additional', 'PROJ-611')
-  await add('Other issue', 'PROJ-650')
-  await add('No issue', null)
+  const groupDay = monday.getByRole('button', { name: 'Seskupit den podle issue' })
+  // Monday's two sessions are on different issues, so there is nothing to group yet.
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(2)
+  await expect(groupDay).toHaveCount(0)
+  await logEntry(win, MONDAY, '10m PROJ-611 First additional')
+  await logEntry(win, MONDAY, '10m PROJ-611 Second additional')
+  await logEntry(win, MONDAY, '10m PROJ-650 Other issue')
+  await logEntry(win, MONDAY, '10m No issue')
   await expect(monday.locator('.ix-tt-card')).toHaveCount(6)
-  await monday.getByRole('button', { name: 'Seskupit den podle issue' }).click()
+  await groupDay.click()
   await expect(monday.locator('.ix-tt-card')).toHaveCount(3)
-  await expect(monday.locator('.ix-tt-card__source[title="Group"]')).toHaveCount(2)
+  await expect(monday.getByRole('button', { name: 'Zobrazit členy' })).toHaveCount(2)
+  await expect(groupDay).toHaveCount(0)
   const descriptions = await monday.locator('.ix-tt-card__title').evaluateAll(inputs =>
     inputs.map(input => (input as HTMLInputElement).value).sort())
   expect(descriptions).toEqual([
@@ -456,6 +486,8 @@ test('week navigation moves the range, empties the board, and Today returns', as
 
   await win.locator('.ix-tt__topbar .ix-btn', { hasText: 'Today' }).click()
   await expect(win.locator('.ix-tt__range')).toHaveText(currentRange!)
+  // Back on the current week the button has nothing left to do.
+  await expect(win.locator('.ix-tt__topbar .ix-btn', { hasText: 'Today' })).toHaveCount(0)
   await expect(win.locator('.ix-tt-card')).toHaveCount(3)
   if (RUNS_ON_WEEKDAY) await expect(win.locator('.ix-tt__day--today')).toHaveCount(1)
 })
@@ -469,11 +501,7 @@ test('manual entries, auto-card edits and deletions persist across a relaunch', 
   await expect(first.win.locator('.ix-tt-card')).toHaveCount(3)
 
   const wednesday = dayColumn(first.win, WEDNESDAY)
-  await wednesday.locator('.ix-tt__add').click()
-  await wednesday.getByPlaceholder('Description (e.g. 1:1 with Marek)').fill('1:1 with Marek')
-  await wednesday.getByPlaceholder('Issue key (optional)').fill('PROJ-700')
-  await wednesday.getByPlaceholder('Time (e.g. 45m)').fill('1h')
-  await wednesday.locator('.ix-tt-form__actions .ix-btn--primary', { hasText: 'Save' }).click()
+  await logEntry(first.win, WEDNESDAY, '1h PROJ-700 1:1 with Marek')
   await expect(wednesday.locator('.ix-tt-card')).toHaveCount(1)
 
   // 3h + 12m Monday, 10m Tuesday, 1h Wednesday = 4h 22m.
@@ -485,7 +513,7 @@ test('manual entries, auto-card edits and deletions persist across a relaunch', 
 
   const tuesdayCard = dayColumn(first.win, TUESDAY).locator('.ix-tt-card')
   await tuesdayCard.hover()
-  await tuesdayCard.locator('.ix-iconbtn[title="Delete"]').click()
+  await tuesdayCard.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(first.win.locator('.ix-tt__total')).toHaveText('4h 12m total')
   await first.app.close()
 
@@ -518,23 +546,23 @@ test('the work timer keeps running across a relaunch and logs an entry on stop',
 
   // Nothing has been started, so the control offers exactly one action, and the shell carries no
   // chip at all.
-  await expect(topbarTimer(first.win)).toHaveText('Start')
+  await expect(topbarTimer(first.win)).toHaveAccessibleName('Start')
   await expect(shellTimer(first.win)).toHaveCount(0)
   await topbarTimer(first.win).click()
-  await expect(topbarTimer(first.win)).toHaveText('Stop')
+  await expect(topbarTimer(first.win)).toHaveAccessibleName('Stop')
   await expect(topbarElapsed(first.win)).toBeVisible()
 
   // The clock started on the click, and naming the span is the next keystroke: the field is already
   // focused, so the label can be typed without reaching for it.
   await expect(topbarLabel(first.win)).toBeFocused()
-  await first.win.keyboard.type('Code review')
+  await first.win.keyboard.type('PROJ-700 Code review')
   await first.win.keyboard.press('Enter')
   await first.app.close()
 
   // The timer is durable state, not renderer state: it is still running after a full restart.
   const second = await launch(profileDir)
   await openTimeTracking(second.win)
-  await expect(topbarTimer(second.win)).toHaveText('Stop')
+  await expect(topbarTimer(second.win)).toHaveAccessibleName('Stop')
 
   // A start-then-stop under a second is treated as a misclick and discarded, and a relaunch takes
   // well under that, so the span has to be given time to cross the floor deliberately. Waiting on
@@ -546,15 +574,16 @@ test('the work timer keeps running across a relaunch and logs an entry on stop',
 
   // The label is part of that durable state, not a draft the renderer was holding: it is on screen
   // in both places the timer shows after a full restart.
-  await expect(topbarLabel(second.win)).toHaveValue('Code review')
+  await expect(topbarLabel(second.win)).toHaveValue('PROJ-700 Code review')
   await expect(shellTimer(second.win).locator('.ix-timer__label')).toHaveValue('Code review')
+  await expect(shellTimer(second.win).locator('.ix-timer__what')).toHaveText('PROJ-700')
 
   // The shell chip is the whole point of a running timer being visible outside its own section:
   // it counts alongside the topbar and offers the same Stop.
   await expect(shellTimer(second.win).locator('.ix-timer__action')).toHaveText('Stop')
 
   await topbarTimer(second.win).click()
-  await expect(topbarTimer(second.win)).toHaveText('Start')
+  await expect(topbarTimer(second.win)).toHaveAccessibleName('Start')
   await expect(shellTimer(second.win)).toHaveCount(0)
 
   // Stopping logged the span as an ordinary card on today's column, editable like any other, and
@@ -564,6 +593,7 @@ test('the work timer keeps running across a relaunch and logs an entry on stop',
     const today = dayColumn(second.win, dayKey(new Date()))
     await expect(today.locator('.ix-tt-card')).toHaveCount(1)
     await expect(today.locator('.ix-tt-card__title')).toHaveValue('Code review')
+    await expect(today.locator('.ix-tt-card__key')).toHaveValue('PROJ-700')
   }
 })
 
@@ -573,10 +603,13 @@ test('the weekly summary rolls the board up two ways and copies the week for a t
 
   // Collapsed at first so the board keeps its full height, with the export reachable either way.
   const summary = win.locator('.ix-tt-summary')
-  await expect(summary.locator('.ix-tt-summary__body')).toHaveCount(0)
-  await expect(summary.locator('.ix-tt-summary__count')).toHaveText('2 issues · 0 projects')
+  await expect(summary).toHaveCount(0)
+  const toggle = win.getByRole('button', { name: 'Summary' })
+  await expect(toggle).toHaveAttribute('title', 'Summary: 2 issues · 0 projects')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
 
-  await summary.locator('.ix-tt-summary__toggle').click()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
 
   // A short week sits at its own content height: the panel's cap bounds it rather than padding it
   // out to a fixed block of empty space above the board.
@@ -604,7 +637,7 @@ test('the weekly summary rolls the board up two ways and copies the week for a t
   // Copying writes the real system clipboard, so whatever the developer had in it is put back
   // afterwards. Durations are decimal hours here: a timesheet column has to add up.
   const before = await app.evaluate(({ clipboard }) => clipboard.readText())
-  await summary.getByRole('button', { name: 'Copy CSV' }).click()
+  await win.locator('.ix-tt').getByRole('button', { name: 'Copy CSV' }).click()
   await expect
     .poll(() => app.evaluate(({ clipboard }) => clipboard.readText()))
     .toBe(
@@ -655,4 +688,200 @@ test('a rollup taller than the summary panel scrolls inside it instead of spilli
   expect(layout.groupBottom).toBeLessThanOrEqual(layout.bodyBottom + 1)
   expect(layout.groupBottom).toBeLessThanOrEqual(layout.boardTop + 1)
   expect(layout.lastRowBottom).toBeLessThanOrEqual(layout.groupBottom + 1)
+})
+
+test('a day of entries is logged and corrected without the mouse', async () => {
+  const { win } = await launchWithFixture(userDataDir(), buildProjectsFixture())
+  await openTimeTracking(win)
+  await expect(win.locator('.ix-tt-card')).toHaveCount(3)
+
+  // The line is ready as soon as the section opens. Down and Up pick the day, so the run starts
+  // from Monday whatever weekday the suite runs on.
+  await expect(entryLine(win)).toBeFocused()
+  const day = win.getByLabel('Day', { exact: true })
+  const sinceMonday = Math.min((new Date().getDay() + 6) % 7, 5)
+  for (let i = 0; i < sinceMonday; i++) await win.keyboard.press('ArrowUp')
+  await expect(day).toHaveValue(MONDAY)
+
+  // One more goes on to last Friday, and the board with it: the usual gap on a Monday morning.
+  await win.keyboard.press('ArrowUp')
+  await expect(day).toHaveValue(weekdayThisWeek(-3))
+  await expect(dayColumn(win, weekdayThisWeek(-3))).toBeVisible()
+  await win.keyboard.press('ArrowDown')
+  await expect(day).toHaveValue(MONDAY)
+  await expect(dayColumn(win, MONDAY).locator('.ix-tt-card')).toHaveCount(2)
+  await win.keyboard.press('ArrowDown')
+  await win.keyboard.press('ArrowDown')
+  await expect(day).toHaveValue(WEDNESDAY)
+
+  // Two entries in a row: Enter saves and keeps the line, the focus and the day.
+  const wednesday = dayColumn(win, WEDNESDAY)
+  await win.keyboard.type('45m ABC-123 code review')
+  await win.keyboard.press('Enter')
+  await win.keyboard.type('30m team planning')
+  await win.keyboard.press('Enter')
+  await expect(wednesday.locator('.ix-tt-card')).toHaveCount(2)
+  await expect(wednesday.locator('.ix-tt__day-total')).toHaveText('1h 15m')
+  await expect(cardAt(wednesday, 0).locator('.ix-tt-card__key')).toHaveValue('ABC-123')
+  await expect(entryLine(win)).toBeFocused()
+  await expect(entryLine(win)).toHaveValue('')
+
+  // Escape leaves the empty line for the day's first card. Enter there opens the description with
+  // all of it selected, so typing replaces it, and Enter saves and returns to the card.
+  await win.keyboard.press('Escape')
+  await expect(cardAt(wednesday, 0)).toBeFocused()
+  await win.keyboard.press('Enter')
+  await win.keyboard.type('Review of the export')
+  await win.keyboard.press('Enter')
+  await expect(cardAt(wednesday, 0)).toBeFocused()
+  await expect(cardAt(wednesday, 0).locator('.ix-tt-card__title')).toHaveValue('Review of the export')
+
+  // Both cards selected and grouped by key press, and the group's name is the next thing typed.
+  await win.keyboard.press('Space')
+  await win.keyboard.press('ArrowDown')
+  await win.keyboard.press('Space')
+  await expect(wednesday.getByRole('checkbox', { checked: true })).toHaveCount(2)
+  await win.keyboard.press('g')
+  await expect(wednesday.locator('.ix-tt-card')).toHaveCount(1)
+  await expect(wednesday.locator('.ix-tt-card__title')).toBeFocused()
+  await win.keyboard.type('Reviews and planning')
+  await win.keyboard.press('Enter')
+  await expect(wednesday.locator('.ix-tt-card__title')).toHaveValue('Reviews and planning')
+
+  // N comes back to the line from anywhere on the board.
+  await win.keyboard.press('n')
+  await expect(entryLine(win)).toBeFocused()
+  await expect(entryLine(win)).toHaveValue('')
+
+  // A card is deleted from the keyboard as well, and the next key still has somewhere to go.
+  await cardAt(dayColumn(win, MONDAY), 0).focus()
+  await win.keyboard.press('Meta+Backspace')
+  await expect(dayColumn(win, MONDAY).locator('.ix-tt-card')).toHaveCount(1)
+  await expect(cardAt(dayColumn(win, MONDAY), 0)).toBeFocused()
+})
+
+test('a double click or a held key acts once, on the thing it was aimed at', async () => {
+  const { win } = await launchWithFixture(userDataDir(), buildManyIssuesFixture(4))
+  await openTimeTracking(win)
+  const monday = dayColumn(win, MONDAY)
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(4)
+
+  // The next card moves under the pointer between the two clicks.
+  const first = cardAt(monday, 0)
+  await first.hover()
+  await first.getByRole('button', { name: 'Delete', exact: true }).dblclick({ delay: 40 })
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(3)
+
+  // Start takes the place of Stop in the same way.
+  await win.locator('.ix-tt .ix-timer__action').click()
+  await win.locator('.ix-tt').getByRole('button', { name: 'Stop' }).dblclick({ delay: 40 })
+  await expect(win.locator('.ix-tt .ix-timer--idle')).toBeEnabled()
+  await expect(win.locator('.ix-tt .ix-timer--running')).toHaveCount(0)
+
+  // G moves the keyboard into the new group's name while it is still held down.
+  await cardAt(monday, 0).focus()
+  await win.keyboard.press('Space')
+  await win.keyboard.press('ArrowDown')
+  await win.keyboard.press('Space')
+  await win.keyboard.down('g')
+  const group = monday.locator('.ix-tt-card').filter({ has: win.getByRole('button', { name: 'Rozdělit' }) })
+  const name = group.locator('.ix-tt-card__title')
+  await expect(name).toBeFocused()
+  const suggested = await name.inputValue()
+  await win.keyboard.down('g')
+  await win.keyboard.down('g')
+  await win.keyboard.up('g')
+  await expect(name).toHaveValue(suggested)
+  await expect(monday.locator('.ix-tt-card')).toHaveCount(2)
+})
+
+test('the header keeps every control beside the widest sidebar', async () => {
+  const { app, win } = await launchWithFixture(userDataDir(), buildManyIssuesFixture(4))
+  await pinSize(app, win, 940, 600)
+  await openTimeTracking(win)
+  const handle = (await win.locator('.ix-sidebar').boundingBox())!
+  await win.mouse.move(handle.x + handle.width, 300)
+  await win.mouse.down()
+  await win.mouse.move(900, 300, { steps: 8 })
+  await win.mouse.up()
+  expect((await win.locator('.ix-sidebar').boundingBox())!.width).toBeGreaterThan(handle.width + 200)
+
+  // Another week adds the Today button, and a running timer the longest control of all.
+  await win.getByRole('button', { name: 'Previous week' }).click()
+  await win.locator('.ix-tt .ix-timer__action').click()
+  await expect(win.locator('.ix-tt .ix-timer--running')).toBeVisible()
+  const cut = await win.locator('.ix-tt').evaluate((module) => {
+    const box = module.getBoundingClientRect()
+    const controls = [...module.querySelectorAll<HTMLElement>('.ix-tt__topbar :is(button, input, select)')]
+    const outside = controls.filter((control) => control.getBoundingClientRect().right > box.right)
+    return outside.map((control) => control.getAttribute('aria-label') ?? control.textContent)
+  })
+  expect(cut).toEqual([])
+  expect((await entryLine(win).boundingBox())!.width).toBeGreaterThan(120)
+})
+
+test('every day can be reached and read in the smallest window', async () => {
+  const { app, win } = await launchWithFixture(userDataDir(), buildManyIssuesFixture(14))
+  await pinSize(app, win, 940, 600)
+  await openTimeTracking(win)
+  await expect(dayColumn(win, MONDAY).locator('.ix-tt-card')).toHaveCount(14)
+  await logEntry(win, weekdayThisWeek(4), '11h 45m PLATFORM-12345 A long Friday description that cannot fit')
+
+  const friday = dayColumn(win, weekdayThisWeek(4))
+  await expect(friday.locator('.ix-tt-card')).toHaveCount(1)
+  const board = await win.locator('.ix-tt__board').evaluate((el) => ({
+    sideways: el.scrollWidth - el.clientWidth,
+    down: el.scrollHeight - el.clientHeight,
+    days: [...el.querySelectorAll('.ix-tt__day')].map((day) => {
+      const box = day.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth
+    })
+  }))
+  expect(board.sideways).toBe(0)
+  expect(board.down).toBeGreaterThan(0)
+  expect(board.days).toEqual([true, true, true, true, true])
+
+  // The figures are never cut: the issue and the time wrap to two lines before either is clipped.
+  // A pixel of slack, because both widths are rounded to whole ones.
+  const cut = await win.locator('.ix-tt-card__key, .ix-tt-card__dur').evaluateAll((fields) =>
+    fields
+      .filter((field) => field.scrollWidth > field.clientWidth + 1)
+      .map((field) => `${(field as HTMLInputElement).value} ${field.scrollWidth}/${field.clientWidth}`))
+  expect(cut).toEqual([])
+
+  // Walking back up the longest day, no field or button ever takes the focus under the pinned header.
+  const hidden = await win.locator('.ix-tt__board').evaluate((el) => {
+    const stops = [...el.querySelectorAll<HTMLElement>('.ix-tt__day-body input, .ix-tt__day-body button')]
+    const covered: string[] = []
+    for (const stop of stops.reverse()) {
+      stop.focus()
+      const header = stop.closest('.ix-tt__day')!.querySelector('.ix-tt__day-head')!
+      const gap = stop.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+      if (gap < 0) covered.push(`${stop.getAttribute('aria-label')} ${gap}`)
+    }
+    return covered
+  })
+  expect(hidden).toEqual([])
+
+  // A description too long for its field opens at its beginning, where it says what it is.
+  await cardAt(friday, 0).focus()
+  await win.keyboard.press('Enter')
+  const title = cardAt(friday, 0).locator('.ix-tt-card__title')
+  await expect(title).toBeFocused()
+  const view = await title.evaluate((el) => ({ from: el.scrollLeft, over: el.scrollWidth - el.clientWidth }))
+  expect(view.over).toBeGreaterThan(0)
+  expect(view.from).toBe(0)
+  await win.keyboard.press('Escape')
+
+  // The day names and totals stay on screen while the longest day is read to its end.
+  await win.locator('.ix-tt__board').evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await expect(cardAt(dayColumn(win, MONDAY), 13)).toBeInViewport()
+  await expect(dayColumn(win, MONDAY).locator('.ix-tt__day-total')).toBeInViewport({ ratio: 1 })
+
+  // A week of many issues scrolls inside its own list, so the sidebar below it stays usable.
+  const issues = win.locator('.ix-tt-issues')
+  await expect(issues.getByRole('listitem')).toHaveCount(15)
+  expect(await issues.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await win.locator('.ix-sidebar').getByRole('button', { name: 'Settings' }).click()
+  await expect(win.locator('.ix-settings')).toBeVisible()
 })

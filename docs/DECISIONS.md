@@ -56,3 +56,4 @@ Older designs describe their time, including superseded Toggl plans in the
 | D40 | Date not recorded | Do not add a hosted data plane. | Not recorded. | A hosted data plane was declined. | [Product declines](agents/product.md) |
 | D41 | Date not recorded | Do not add Wake-on-LAN. | Not recorded. | Wake-on-LAN was declined. | [Product declines](agents/product.md) |
 | D42 | Date not recorded | Postpone undo for closing a tab. | Not recorded. | Undo was postponed rather than declined. | [Product summary](agents/product.md) |
+| D43 | 2026-12-23 | The Time Tracking module alone uses an Orca-like look: neutral greys and generous spacing, scoped to `.ix-tt`. | The owner logs time reluctantly and wants this module to be clear and spacious. | Keeping the slate palette and the dense layout here was rejected. | [Product summary](agents/product.md). Exception to “Functionality over form” and dense UI for this module only. |

@@ -7,8 +7,8 @@ import { SidebarTimeTracking } from './components/SidebarTimeTracking'
 import { TimerRailBadge } from './components/SidebarTimer'
 import { TimeTrackingView } from './components/TimeTrackingView'
 import { useToastStore } from '@renderer/shared/ui/toast'
-import { parseTimeCapture } from './captureInput'
-import { formatTotal, loggedEntryNotice } from './time'
+import { labelledCapture, parseTimeCapture } from './captureInput'
+import { formatTotal, loggedEntryMessage } from './time'
 import { useTimeTrackingStore } from './store'
 import { useAgentRuntimeStore } from './agentRuntimeStore'
 
@@ -59,34 +59,32 @@ export function registerTimeTrackingFeature(): void {
     hint: 'Log time - "time: 30m FID-123 sprint review"',
     preview(rest) {
       const parsed = parseTimeCapture(rest)
-      if (!parsed) return null
+      // Promise only what can be logged: the core refuses an entry that names nothing.
+      if (!parsed || !labelledCapture(parsed)) return null
       const against = parsed.issueKey ?? 'no issue'
       const what = parsed.description === '' ? '' : `: ${parsed.description}`
       return `Log ${formatTotal(parsed.durationMs)} today against ${against}${what}`
     },
     async run(rest) {
       const parsed = parseTimeCapture(rest)
-      if (!parsed) return
+      const entry = parsed && labelledCapture(parsed)
+      if (!entry) return
       const day = dayKeyOf(Date.now())
       // The board is not on screen to contradict a false confirmation, so the store has to say
       // whether the entry was really written. A failure has already raised its own message.
       const written = await useTimeTrackingStore.getState().addManual({
         day,
-        description: parsed.description,
-        issueKey: parsed.issueKey,
-        durationMs: parsed.durationMs
+        description: entry.description,
+        issueKey: entry.issueKey,
+        durationMs: entry.durationMs
       })
       if (!written) return
       // Captured from wherever the user was, the board is not on screen to show the new card, so
       // the entry has to say it landed. A span written to a weekend borrows the timer's wording
       // for the same reason it exists: the weekday board will not show it.
-      const against = parsed.issueKey === null ? '' : ` to ${parsed.issueKey}`
       useToastStore
         .getState()
-        .push(
-          loggedEntryNotice({ day, durationMs: parsed.durationMs, issueKey: parsed.issueKey }) ??
-            `Logged ${formatTotal(parsed.durationMs)}${against}.`
-        )
+        .push(loggedEntryMessage({ day, durationMs: entry.durationMs, issueKey: entry.issueKey }))
     }
   })
 }
