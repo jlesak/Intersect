@@ -60,7 +60,8 @@ test('the sidebar is resized by dragging, and the size survives a restart', asyn
   await first.app.close()
 
   const second = await launch(profileDir)
-  expect(await sidebarWidth(second.win)).toBeCloseTo(widened, -1)
+  // The shell mounts at the default width, and the saved one arrives with an answer from the core.
+  await expect.poll(() => sidebarWidth(second.win)).toBeCloseTo(widened, -1)
 
   // Double-click is the way back, and it is written too.
   await second.win.locator('[data-testid="sidebar-width-resizer"]').dblclick()
